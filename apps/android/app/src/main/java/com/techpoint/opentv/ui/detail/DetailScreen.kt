@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -61,6 +62,13 @@ import com.techpoint.opentv.core.addons.TmdbDetail
 import com.techpoint.opentv.core.addons.StremioClient
 import com.techpoint.opentv.core.jsplugins.JsPluginHost
 import com.techpoint.opentv.core.model.Episode
+import com.techpoint.opentv.core.model.ResumeTarget
+import com.techpoint.opentv.core.model.resumeEpisodeOf
+import androidx.compose.ui.text.font.FontStyle
+import com.techpoint.opentv.ui.components.EpisodeThumb
+import com.techpoint.opentv.core.model.hasOverview
+import com.techpoint.opentv.core.model.displayOverview
+import com.techpoint.opentv.core.model.displayTitle
 import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.MediaItem
 import com.techpoint.opentv.core.model.SourcePrefs
@@ -79,6 +87,7 @@ import com.techpoint.opentv.ui.components.PosterCard
 import com.techpoint.opentv.ui.components.SourcePickerDialog
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -122,7 +131,7 @@ internal fun formatResumeTime(ms: Long): String {
  * - Clean `#0E0E11` canvas + top-left circular Back button
  * - On TV / landscape: 2-column hero (Left: Title + `★ 7.2` pill + meta + genre chips + `SINOPSIS` + `Leer más`;
  *   Right: rounded `20.dp` 16:9 backdrop card with centered translucent Play circle)
- * - Action row: `[▶ Reproducir]`, `[🔖 Mi lista]`, `[⇄ Cambiar fuente]`, `[↓ Descargar]` (mobile only)
+ * - Action row: `[▶ Reproducir]`, `[🔖 Mi lista]`, `[☰ Fuentes]`, `[↓ Descargar]` (mobile only)
  * - Seasons & Episodes + `Quizás te guste` poster row with captions underneath!
  */
 @Composable
@@ -164,16 +173,31 @@ fun DetailScreen(
     // Only complete lists (Stremio + every JS plugin) are cached: a partial one would hide direct streams.
     val sourcesCache = remember(initialItem.id) { mutableMapOf<String, Pair<Long, List<StreamSource>>>() }
     var pickerOpen by remember { mutableStateOf(false) }
+    // The torrent engine (DHT bootstrap) is only started once a title actually offers torrents:
+    // the 1 GB Fire TV never pays for it at boot.
+    var torrentWarmSent by remember(initialItem.id) { mutableStateOf(false) }
+
+    fun warmTorrentsIfOffered(list: List<StreamSource>) {
+        if (torrentWarmSent || list.none { it.infoHash.isNotBlank() }) return
+        torrentWarmSent = true
+        scope.launch(Dispatchers.IO) { runCatching { RustServiceBridge.callRpc("torrentWarm") } }
+    }
     var pickerEpisode by remember { mutableStateOf<Episode?>(null) }
 
     LaunchedEffect(initialItem.id) {
         loadingMeta = true
         val savedEp = watchProgress.firstOrNull { it.itemId == initialItem.id && it.season > 0 }
+        // A finished episode resumes on the next one, which may open the next season.
+        val resumeSeason = when {
+            savedEp == null -> 0
+            savedEp.isFinished && savedEp.nextSeason > 0 -> savedEp.nextSeason
+            else -> savedEp.season
+        }
         // TMDB detail comes with the episodes of this season only; the rest load on demand.
-        val loaded = stremio.loadDetail(initialItem, preferSeason = savedEp?.season ?: 0)
+        val loaded = stremio.loadDetail(initialItem, preferSeason = resumeSeason)
         detail = loaded
         if (loaded.seasons.isNotEmpty()) {
-            selectedSeason = savedEp?.season?.takeIf { it in loaded.seasons } ?: loaded.seasons.first()
+            selectedSeason = resumeSeason.takeIf { it in loaded.seasons } ?: loaded.seasons.first()
         }
         loadingMeta = false
     }
@@ -207,12 +231,13 @@ fun DetailScreen(
         cachedSources(ep)?.let {
             sources = it
             loadingSources = false
+            warmTorrentsIfOffered(it)
             return it
         }
 
         fun rankNow(list: List<StreamSource>) = SourceRanker.rank(
             sources = list,
-            prefs = sourcePrefs,
+            prefs = SourceRanker.forTitle(sourcePrefs, detail.item),
             caps = mediaCaps,
             isEpisode = ep != null,
             isLowMemory = ui.isLowSpec,
@@ -239,11 +264,13 @@ fun DetailScreen(
 
         val stremioList = stremioJob.await()
         stremioSoFar = stremioList
+        warmTorrentsIfOffered(stremioList)
         if (progressive && (stremioList.isNotEmpty() || jsSoFar.isNotEmpty())) {
             sources = rankNow(stremioList + jsSoFar)
         }
         val ranked = rankNow(stremioList + jsJob.await())
         sources = ranked
+        warmTorrentsIfOffered(ranked)
         if (ranked.isNotEmpty()) {
             sourcesCache[cacheKey] = System.currentTimeMillis() to ranked
         }
@@ -266,7 +293,7 @@ fun DetailScreen(
 
     fun triggerPlay(ep: Episode?, forcePicker: Boolean) {
         if (!hasSourcePlugins) {
-            onShowToast("Agrega un plugin de fuentes en Ajustes → Plugins para reproducir")
+            onShowToast("Agrega una fuente en Ajustes → Fuentes para reproducir")
             return
         }
         pickerEpisode = ep
@@ -282,7 +309,7 @@ fun DetailScreen(
 
     fun triggerDownload(ep: Episode?) {
         if (!hasSourcePlugins) {
-            onShowToast("Agrega un plugin de fuentes en Plugins para descargar")
+            onShowToast("Agrega una fuente en Fuentes para descargar")
             return
         }
         scope.launch {
@@ -293,7 +320,7 @@ fun DetailScreen(
                 onShowToast("Sin fuentes disponibles para descargar")
                 return@launch
             }
-            val sub = if (ep != null) "T${ep.season} · E${ep.number} ${ep.title}" else detail.item.year
+            val sub = if (ep != null) "T${ep.season} · E${ep.number} ${ep.displayTitle}" else detail.item.year
             val res = RustServiceBridge.callRpc(
                 "downloadStart",
                 buildJsonObject {
@@ -318,13 +345,25 @@ fun DetailScreen(
     }
 
     val item = detail.item
-    val defaultEpisode = remember(detail, selectedSeason, watchProgress) {
+
+    // Episode to resume: the one played last (any number), or the next one after a finished
+    // episode. Same rule as PC (continueWatching.ts).
+    val resumeTarget = remember(detail.episodes, watchProgress, item.id) {
+        if (!item.isSeries) null else resumeEpisodeOf(watchProgress, item.id, detail.episodes)
+    }
+    val defaultEpisode = remember(detail, selectedSeason, resumeTarget) {
         if (!item.isSeries) null
-        else {
-            val saved = watchProgress.firstOrNull { it.itemId == item.id && !it.isFinished }
-            detail.episodes.firstOrNull { it.season == saved?.season && it.number == saved.episode }
-                ?: detail.episodes.firstOrNull { it.season == selectedSeason }
-                ?: detail.episodes.firstOrNull()
+        else resumeTarget?.episode
+            ?: detail.episodes.firstOrNull { it.season == selectedSeason }
+            ?: detail.episodes.firstOrNull()
+    }
+    // On open, switch once to the resume episode's season (later choices by the viewer stay).
+    var seasonAutoSwitched by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(resumeTarget, detail.seasons) {
+        val target = resumeTarget?.episode ?: return@LaunchedEffect
+        if (!seasonAutoSwitched && target.season != selectedSeason && target.season in detail.seasons) {
+            seasonAutoSwitched = true
+            selectedSeason = target.season
         }
     }
     val seasonEpisodes = remember(detail.episodes, selectedSeason) {
@@ -362,9 +401,9 @@ fun DetailScreen(
                 hasSourcePlugins = hasSourcePlugins,
                 inMyList = inMyList,
                 isFavorite = isFavorite,
-                playbackPrefs = playbackPrefs,
                 playLabel = playLabel,
                 resumeProgress = resumeEntry?.progress ?: 0f,
+                resumeTarget = resumeTarget,
                 onSelectSeason = { selectedSeason = it },
                 onPlay = { triggerPlay(defaultEpisode, forcePicker = false) },
                 onPickSource = { triggerPlay(defaultEpisode, forcePicker = true) },
@@ -372,7 +411,6 @@ fun DetailScreen(
                 onPickEpisodeSource = { ep -> triggerPlay(ep, forcePicker = true) },
                 onToggleMyList = { onToggleMyList(item) },
                 onToggleFavorite = { onToggleFavorite(item) },
-                onUpdatePlayback = onUpdatePlayback,
                 onShowToast = onShowToast,
                 onOpenPlugins = onOpenPlugins,
                 onOpenRelated = onOpenRelated,
@@ -451,14 +489,14 @@ fun DetailScreen(
                                 .padding(14.dp),
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Agrega un plugin de fuentes para reproducir", style = MaterialTheme.typography.titleMedium)
+                                Text("Agrega una fuente para reproducir", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "Instala uno desde Ajustes → Plugins (Comunidad o enlace compatible con Stremio).",
+                                    "Instala una desde Ajustes → Fuentes (Comunidad o enlace compatible con Stremio).",
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
                             OpenTvPrimaryButton(
-                                text = "Plugins",
+                                text = "Fuentes",
                                 icon = Icons.Rounded.Extension,
                                 onClick = onOpenPlugins,
                             )
@@ -495,8 +533,8 @@ fun DetailScreen(
                             }
                             item {
                                 OpenTvGlassButton(
-                                    text = "Cambiar fuente",
-                                    icon = Icons.Rounded.SwapHoriz,
+                                    text = "Cambiar fuentes",
+                                    icon = Icons.Rounded.FilterList,
                                     onClick = { triggerPlay(defaultEpisode, forcePicker = true) },
                                 )
                             }
@@ -553,6 +591,7 @@ fun DetailScreen(
                     EpisodeRowCard(
                         episode = ep,
                         progress = epProgress?.progress ?: 0f,
+                        badge = resumeBadge(resumeTarget, ep),
                         onPlay = { triggerPlay(ep, forcePicker = false) },
                         onPickSource = { triggerPlay(ep, forcePicker = true) },
                         modifier = Modifier.padding(horizontal = hPad),
@@ -774,6 +813,7 @@ private fun DetailPreviewCard(
 private fun EpisodeRowCard(
     episode: Episode,
     progress: Float,
+    badge: String = "",
     onPlay: () -> Unit,
     onPickSource: () -> Unit,
     modifier: Modifier = Modifier,
@@ -805,12 +845,13 @@ private fun EpisodeRowCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(OpenTvColors.Ink800),
         ) {
-            OpenTvImage(
+            EpisodeThumb(
                 url = episode.thumbnail,
-                contentDescription = episode.title,
+                label = "T${episode.season} · E${episode.number}",
                 targetWidthPx = 320,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (badge.isNotEmpty()) ResumeBadge(badge, Modifier.align(Alignment.TopStart).padding(5.dp))
             if (progress > 0.02f) {
                 Box(
                     modifier = Modifier
@@ -830,6 +871,7 @@ private fun EpisodeRowCard(
         }
         if (!ui.liteMode) Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (ui.liteMode && badge.isNotEmpty()) ResumeBadge(badge)
             if (ui.liteMode) {
                 Text(
                     text = "EPISODIO ${episode.number}",
@@ -840,19 +882,18 @@ private fun EpisodeRowCard(
                 )
             }
             Text(
-                text = if (ui.liteMode) episode.title else "${episode.number}. ${episode.title}",
+                text = if (ui.liteMode) episode.displayTitle else "${episode.number}. ${episode.displayTitle}",
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (episode.overview.isNotBlank()) {
-                Text(
-                    text = episode.overview,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = episode.displayOverview,
+                style = MaterialTheme.typography.labelMedium,
+                fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Spacer(Modifier.width(8.dp))
         OpenTvRoundIconButton(
@@ -862,4 +903,26 @@ private fun EpisodeRowCard(
             onClick = onPickSource,
         )
     }
+}
+
+/** "Continuar" on the episode played last, "Siguiente" on the one after a finished episode. */
+internal fun resumeBadge(target: ResumeTarget?, ep: Episode): String = when {
+    target == null || target.episode.season != ep.season || target.episode.number != ep.number -> ""
+    target.next -> "Siguiente"
+    else -> "Continuar"
+}
+
+/** Small label over an episode thumbnail (same look as PC's resume badge). */
+@Composable
+internal fun ResumeBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color(0xCC000000))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }

@@ -958,6 +958,61 @@ pub fn row_list_spec(name: &str, today: i64) -> Result<RowSpec, &'static str> {
             (Some("genre"), Some(id)) if is_numeric_id(id) => format!(
                 "/discover/{kind}?with_genres={id}&sort_by=popularity.desc&vote_count.gte=50&include_adult=false"
             ),
+            (Some("short"), Some("90")) if kind == "movie" => {
+                "/discover/movie?with_runtime.gte=45&with_runtime.lte=90&sort_by=popularity.desc&vote_count.gte=120&include_adult=false"
+                    .to_string()
+            }
+            (Some("short"), Some("120")) if kind == "movie" => {
+                "/discover/movie?with_runtime.gte=60&with_runtime.lte=120&sort_by=popularity.desc&vote_count.gte=150&include_adult=false"
+                    .to_string()
+            }
+            (Some("miniseries"), None) if kind == "tv" => {
+                "/discover/tv?with_type=2&sort_by=popularity.desc&vote_count.gte=50&include_adult=false".to_string()
+            }
+            (Some("classics"), None) if kind == "movie" => {
+                "/discover/movie?primary_release_date.lte=2005-12-31&vote_average.gte=7.6&vote_count.gte=1500&sort_by=vote_average.desc&include_adult=false"
+                    .to_string()
+            }
+            (Some("spanish"), None) if kind == "movie" => {
+                "/discover/movie?with_original_language=es&sort_by=popularity.desc&vote_count.gte=80&include_adult=false"
+                    .to_string()
+            }
+            (Some("spanish"), None) if kind == "tv" => {
+                "/discover/tv?with_original_language=es&sort_by=popularity.desc&vote_count.gte=50&include_adult=false"
+                    .to_string()
+            }
+            (Some("hidden_gems"), None) if kind == "movie" => {
+                "/discover/movie?vote_average.gte=7.5&vote_count.gte=150&vote_count.lte=1200&sort_by=vote_average.desc&include_adult=false"
+                    .to_string()
+            }
+            (Some("90s"), None) if kind == "movie" => {
+                "/discover/movie?primary_release_date.gte=1990-01-01&primary_release_date.lte=1999-12-31&vote_average.gte=7.2&vote_count.gte=800&sort_by=popularity.desc&include_adult=false"
+                    .to_string()
+            }
+            (Some("2000s"), None) if kind == "movie" => {
+                "/discover/movie?primary_release_date.gte=2000-01-01&primary_release_date.lte=2009-12-31&vote_average.gte=7.0&vote_count.gte=800&sort_by=popularity.desc&include_adult=false"
+                    .to_string()
+            }
+            (Some("doc"), None) if kind == "movie" => {
+                "/discover/movie?with_genres=99&sort_by=popularity.desc&vote_count.gte=50&include_adult=false"
+                    .to_string()
+            }
+            (Some("war"), None) if kind == "movie" => {
+                "/discover/movie?with_genres=10752&sort_by=popularity.desc&vote_count.gte=100&include_adult=false"
+                    .to_string()
+            }
+            (Some("fantasy"), None) if kind == "movie" => {
+                "/discover/movie?with_genres=14&sort_by=popularity.desc&vote_count.gte=150&include_adult=false"
+                    .to_string()
+            }
+            (Some("doc"), None) if kind == "tv" => {
+                "/discover/tv?with_genres=99&sort_by=popularity.desc&vote_count.gte=30&include_adult=false"
+                    .to_string()
+            }
+            (Some("korean"), None) if kind == "tv" => {
+                "/discover/tv?with_original_language=ko&sort_by=popularity.desc&vote_count.gte=50&include_adult=false"
+                    .to_string()
+            }
             _ => return Err(NOT_ALLOWED),
         };
         return Ok(RowSpec { kind, routes: vec![route], exclude_anime: true, anime: false });
@@ -992,6 +1047,16 @@ pub fn row_list_spec(name: &str, today: i64) -> Result<RowSpec, &'static str> {
         "movies" => (
             "movie",
             vec![format!("/discover/movie?{ANIME_DISCOVER}&sort_by=popularity.desc")],
+        ),
+        "action" => ("tv", vec![tv("with_genres=16,10759&sort_by=popularity.desc&vote_count.gte=80")]),
+        "scifi" => ("tv", vec![tv("with_genres=16,10765&sort_by=popularity.desc&vote_count.gte=80")]),
+        "comedy" => ("tv", vec![tv("with_genres=16,35&sort_by=popularity.desc&vote_count.gte=80")]),
+        "drama" => ("tv", vec![tv("with_genres=16,18&sort_by=popularity.desc&vote_count.gte=80")]),
+        "romance" => ("tv", vec![tv("with_genres=16,10749&sort_by=popularity.desc&vote_count.gte=40")]),
+        "mystery" => ("tv", vec![tv("with_genres=16,9648&sort_by=popularity.desc&vote_count.gte=50")]),
+        "classics" => (
+            "tv",
+            vec![tv("first_air_date.lte=2010-12-31&vote_average.gte=7.8&vote_count.gte=200&sort_by=vote_average.desc")],
         ),
         _ => return Err(NOT_ALLOWED),
     };

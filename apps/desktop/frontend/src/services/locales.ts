@@ -89,6 +89,7 @@ export function formatHeroMeta(item: MediaItem): string {
 }
 
 export function formatContinueSubtitle(entry: WatchProgress): string {
+  if (entry.upNext) return `Siguiente · T${entry.season} · E${entry.episode}`;
   const parts: string[] = [];
   if (entry.type !== 'movie' && entry.episode > 0) {
     parts.push(`Episodio ${entry.episode}`);

@@ -10,6 +10,7 @@ vi.mock('./deviceProfile', () => ({ recordThroughput: () => {} }));
 
 import { IsolatedJsPluginRunner, type SandboxFrameFactory } from './jsPlugins';
 import { sha256Hex } from './jsPluginSecurity';
+import { MemoryPluginCodeStore, makePersistedSource } from './jsPluginCodeCache';
 
 const RESOLVER = 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-kino-resolver/HEAD';
 const RESOLVER_CODE = 'export function proto_resolver_resolve(){}';
@@ -221,5 +222,102 @@ describe('IsolatedJsPluginRunner TMDB', () => {
     await t.flush();
     expect(api.tmdb).toHaveBeenCalledWith('raw:/movie/550?language=es-MX&include_adult=false');
     expect(lastAnswer(t.frameOf('p')).value).toEqual({ id: 550 });
+  });
+});
+
+describe('IsolatedJsPluginRunner code cache', () => {
+  const BASE = 'https://raw.githubusercontent.com/a/b/HEAD';
+
+  /** Runner with a persisted store; `files` can change between "launches". */
+  function cached(store: MemoryPluginCodeStore, files: Record<string, string>) {
+    const loads: string[] = [];
+    const factory: SandboxFrameFactory = () => {
+      const win = {};
+      queueMicrotask(() => runner.receive({ source: win, origin: 'null', data: { opentvPlugin: 1, kind: 'ready' } }));
+      return {
+        window: win,
+        post(msg) {
+          if (msg.kind !== 'load') return;
+          loads.push(String(msg.code));
+          queueMicrotask(() =>
+            runner.receive({ source: win, origin: 'null', data: { opentvPlugin: 1, kind: 'reply', id: msg.id, value: { names: ['resolve'] } } }),
+          );
+        },
+        destroy() {},
+      };
+    };
+    const runner = new IsolatedJsPluginRunner(factory, store);
+    const fetched: string[] = [];
+    api.service.mockImplementation(async (_m: string, params: Record<string, unknown>) => {
+      const url = String(params.url);
+      fetched.push(url);
+      return url in files ? { ok: true, status: 200, text: files[url] } : { ok: false, status: 404 };
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const priv = runner as any;
+    const load = () => priv.ensureLoaded('p', 'P', BASE, false) as Promise<string[]>;
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    };
+    return { runner, loads, fetched, load, settle };
+  }
+
+  it('persists code, starts from it on the next launch and fetches manifest + code in parallel', async () => {
+    const store = new MemoryPluginCodeStore();
+    const first = cached(store, pluginFiles(BASE, { name: 'P' }, 'v1'));
+    await first.load();
+    await first.settle();
+    expect(first.fetched).toEqual([`${BASE}/kino-plugin.json`, `${BASE}/plugin.js`]);
+    expect((await store.get(BASE))?.code).toBe('v1');
+
+    // Next launch: the sandbox loads the cached code before any network answer.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const second = cached(store, pluginFiles(BASE, { name: 'P' }, 'v1'));
+    const impl = api.service.getMockImplementation()!;
+    api.service.mockImplementation(async (...args: unknown[]) => {
+      await gate;
+      return impl(...(args as [string, Record<string, unknown>]));
+    });
+    api.service.mockClear();
+    await second.load();
+    expect(second.loads).toEqual(['v1']);
+    // Both requests were issued together (revalidation knows the code URL).
+    expect(api.service).toHaveBeenCalledTimes(2);
+    release();
+    await second.settle();
+    expect(second.fetched).toEqual([`${BASE}/kino-plugin.json`, `${BASE}/plugin.js`]);
+  });
+
+  it('reloads only when the revalidated code changed, following a new entry', async () => {
+    const store = new MemoryPluginCodeStore();
+    const first = cached(store, pluginFiles(BASE, {}, 'v1'));
+    await first.load();
+    await first.settle();
+
+    const files = { [`${BASE}/kino-plugin.json`]: JSON.stringify({ entry: 'main.js' }), [`${BASE}/main.js`]: 'v2' };
+    const second = cached(store, files);
+    await second.load();
+    await second.settle();
+    expect(second.fetched).toContain(`${BASE}/main.js`);
+    expect(second.loads).toEqual(['v1']);
+    await second.load();
+    expect(second.loads).toEqual(['v1', 'v2']);
+    expect((await store.get(BASE))?.codeUrl).toBe(`${BASE}/main.js`);
+
+    // Unchanged code: no reload.
+    await second.load();
+    expect(second.loads).toEqual(['v1', 'v2']);
+  });
+
+  it('ignores a tampered persisted record and downloads instead', async () => {
+    const store = new MemoryPluginCodeStore();
+    const rec = await makePersistedSource(BASE, `${BASE}/plugin.js`, 'v1', {});
+    await store.put({ ...rec, code: 'evil()' });
+    const t = cached(store, pluginFiles(BASE, {}, 'v1'));
+    await t.load();
+    expect(t.loads).toEqual(['v1']);
+    await t.settle();
+    expect((await store.get(BASE))?.code).toBe('v1');
   });
 });

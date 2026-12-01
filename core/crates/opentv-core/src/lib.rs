@@ -4,6 +4,7 @@ pub mod dnsx;
 pub mod downloads;
 pub mod epg;
 pub mod images;
+pub mod live_sources;
 pub mod local_media;
 pub mod m3u;
 pub mod mpv;
@@ -103,6 +104,10 @@ impl ServiceState {
         let downloads = DownloadManager::new(dns.clone(), torrents.clone(), downloads_dir);
         let local_media = LocalMediaStore::new();
         let transcode = MediaCompatEngine::new(proxy.clone());
+        // Desktop: probe the GPU encoder off the critical path, after app start settles.
+        if !config.low_memory && !cfg!(target_os = "android") {
+            transcode.warm_hw_encoder_later(Duration::from_secs(6));
+        }
         let mpv = MpvController::new(config.mpv_dll_path.clone());
         let app_updater = AppUpdater::new(
             http.clone(),

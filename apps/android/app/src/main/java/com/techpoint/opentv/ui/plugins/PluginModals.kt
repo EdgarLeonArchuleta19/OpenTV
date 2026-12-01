@@ -172,7 +172,7 @@ internal fun InstallPluginModal(
     RequestFocusOnStart(fieldFocus)
 
     PlModal(
-        title = "Agregar plugin",
+        title = "Agregar fuente",
         subtitle = "Pega un enlace compatible con Stremio, lista M3U, código corto, o usa una cuenta Xtream.",
         onDismiss = onDismiss,
         footer = {
@@ -220,7 +220,7 @@ internal fun InstallPluginModal(
         }
         if (ui.isTv) {
             Text(
-                "Consejo para la tele: si el enlace es largo, busca el plugin en la pestaña Comunidad; ahí se agrega con OK.",
+                "Consejo para la tele: si el enlace es largo, busca la fuente en la pestaña Comunidad; ahí se agrega con OK.",
                 color = SetColors.Text55,
                 fontSize = tsp(8.5f),
             )
@@ -300,7 +300,7 @@ internal fun PluginConfigModal(
                             onDismiss()
                         }
                         is com.techpoint.opentv.core.addons.PluginInspectResult.Collection -> {
-                            msg = "Este enlace es una colección; agrégala desde Agregar plugin."; msgError = true
+                            msg = "Este enlace es una colección; agrégala desde Agregar fuente."; msgError = true
                         }
                     }
                 }
@@ -380,7 +380,7 @@ internal fun PluginConfigModal(
         if (!confirmDelete && (showUp || showDown)) {
             ModalSection(
                 title = "Orden",
-                desc = "Sus filas y sus fuentes salen antes que las de los plugins que están más abajo. Ahora: ${index + 1} de $total.",
+                desc = "Sus filas y resultados salen antes que los de las fuentes que están más abajo. Ahora: ${index + 1} de $total.",
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showUp) {
@@ -401,8 +401,8 @@ internal fun PluginConfigModal(
 
         if (!confirmDelete && showOwn) {
             ModalSection(
-                title = "Opciones del plugin",
-                desc = "Si este plugin tiene opciones propias, ábrelas en tu celular o PC en $configureUrl " +
+                title = "Opciones de la fuente",
+                desc = "Si esta fuente tiene opciones propias, ábrelas en tu celular o PC en $configureUrl " +
                     "y pega aquí el enlace nuevo que te dé.",
             ) {
                 SetTextField(
@@ -427,7 +427,7 @@ internal fun PluginConfigModal(
         if (!confirmDelete && showLan) {
             ModalSection(
                 title = "Red de tu casa",
-                desc = "Permite que este plugin lea servidores de tu red (un NAS, Jellyfin, Plex en casa). Déjalo bloqueado si no lo necesitas.",
+                desc = "Permite que esta fuente lea servidores de tu red (un NAS, Jellyfin, Plex en casa). Déjalo bloqueado si no lo necesitas.",
             ) {
                 Row {
                     SetButton(
@@ -447,7 +447,7 @@ internal fun PluginConfigModal(
         if (!confirmDelete && showPrefs) {
             ModalSection(
                 title = "Preferencias de fuentes",
-                desc = "Cómo elige OpenTV la fuente al reproducir. Valen para todos tus plugins de fuentes.",
+                desc = "Cómo elige OpenTV la mejor fuente al reproducir. Valen para todas tus fuentes instaladas.",
             ) {
                 PrefLine("Idioma") {
                     listOf("latino" to "Latino", "castellano" to "Castellano", "en" to "Inglés", "pt" to "Portugués").forEach { (code, label) ->
@@ -503,6 +503,7 @@ private fun PrefLine(label: String, content: @Composable () -> Unit) {
 @Composable
 internal fun M3uConfigModal(
     playlist: M3uPlaylist,
+    onToggleEnabled: (() -> Unit)? = null,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -529,8 +530,17 @@ internal fun M3uConfigModal(
                 SetButton("Eliminar", onRemove, primary = true, icon = Icons.Rounded.Delete, modifier = Modifier.focusRequester(firstFocus))
                 SetButton("Cancelar", onClick = { confirmDelete = false })
             } else {
+                if (onToggleEnabled != null) {
+                    SetButton(
+                        text = if (playlist.enabled) "Desactivar" else "Activar",
+                        onClick = onToggleEnabled,
+                        primary = !playlist.enabled,
+                        icon = if (playlist.enabled) Icons.Rounded.PowerOff else Icons.Rounded.PowerSettingsNew,
+                        modifier = Modifier.focusRequester(firstFocus),
+                    )
+                }
                 SetButton("Eliminar", onClick = { confirmDelete = true }, icon = Icons.Rounded.Delete, danger = true)
-                SetButton("Cerrar", onDismiss, modifier = Modifier.focusRequester(firstFocus))
+                SetButton("Cerrar", onDismiss, modifier = if (onToggleEnabled == null) Modifier.focusRequester(firstFocus) else Modifier)
             }
         },
     ) {

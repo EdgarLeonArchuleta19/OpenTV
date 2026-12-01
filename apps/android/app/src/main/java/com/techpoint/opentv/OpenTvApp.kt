@@ -72,8 +72,8 @@ class OpenTvApp : Application(), SingletonImageLoader.Factory {
         store = AppStore(this)
         stremio = StremioClient()
         catalogs = CatalogRepository(stremio, cacheDir)
-        liveRepo = LiveTvRepository()
         jsPlugins = JsPluginHost(this, isLowSpec)
+        liveRepo = LiveTvRepository(jsPlugins)
         player = OpenTvPlayer(this, isLowSpec)
 
         // Start unified Rust core off the main thread immediately at cold start.

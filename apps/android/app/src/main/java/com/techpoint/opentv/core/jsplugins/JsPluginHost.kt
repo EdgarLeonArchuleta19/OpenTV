@@ -12,13 +12,18 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.techpoint.opentv.core.live.liveChannelId
 import com.techpoint.opentv.core.model.InstalledPlugin
+import com.techpoint.opentv.core.model.LiveChannel
 import com.techpoint.opentv.core.model.MediaItem
 import com.techpoint.opentv.core.model.StreamSource
 import com.techpoint.opentv.core.ranking.PlaybackProfile
 import com.techpoint.opentv.service.RustServiceBridge
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +50,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -66,7 +72,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * (see [JsPluginSecurity]), pinned by commit / SHA-256 when the caller declares it.
  *
  * Memory (1 GB Fire TV): ZERO WebViews until a JS plugin is queried; WebViews are
- * created lazily, each is destroyed after 60 s idle on low-RAM TVs (180 s otherwise),
+ * created lazily, each is destroyed after 60 s idle on low-RAM TVs (5 min otherwise),
  * at most [maxViews] live at once (idle LRU ones are evicted) and at most
  * `maxViews - 1` plugins are queried in parallel, leaving room for one helper.
  */
@@ -79,7 +85,8 @@ class JsPluginHost(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val maxViews = if (isLowMemory) 4 else 6
-    private val idleMs = if (isLowMemory) 60_000L else 180_000L
+    /** 1 GB Fire TV keeps the short teardown; roomier devices keep warm sandboxes longer. */
+    private val idleMs = if (isLowMemory) 60_000L else 300_000L
     private val views = ConcurrentHashMap<String, PluginView>()
     private val viewsMutex = Mutex()
     private val querySlots = Semaphore(maxViews - 1)
@@ -88,7 +95,12 @@ class JsPluginHost(
     private val loadedCode = ConcurrentHashMap<String, Int>()
     private val names = ConcurrentHashMap<String, List<String>>()
     private val loadMutexes = ConcurrentHashMap<String, Mutex>()
-    private val codeCache = ConcurrentHashMap<String, Triple<Long, String, JsonObject>>()
+    /** base -> last known source; `at` 0 means "from the disk cache, not yet revalidated". */
+    private val codeCache = ConcurrentHashMap<String, SourceEntry>()
+    /** base -> in-flight download (cold load or background revalidation), deduplicated. */
+    private val sourceInflight = ConcurrentHashMap<String, Deferred<SourceEntry>>()
+    /** Code persisted across launches (stale-while-revalidate), hash-verified on read. */
+    private val diskCache = JsPluginCodeCache(File(appContext.cacheDir, "jsplugins"))
     private val storage = ConcurrentHashMap<String, String>()
     /** key -> that plugin's own cookie jar (domain -> name -> value), only sent to its own WebView. */
     private val cookieJars = ConcurrentHashMap<String, ConcurrentHashMap<String, MutableMap<String, String>>>()
@@ -102,6 +114,8 @@ class JsPluginHost(
         private set
 
     private data class PluginContext(val name: String, val allowLan: Boolean, val manifest: JsonObject)
+
+    private class SourceEntry(val at: Long, val code: String, val codeUrl: String, val manifest: JsonObject)
 
     private class CallError(message: String, val code: String, val userMessage: String = "") : Exception(message)
 
@@ -119,7 +133,9 @@ class JsPluginHost(
 
     /** Enabled kino JS plugins that [fetchStreamsForTitle] will query. */
     fun activePlugins(plugins: List<InstalledPlugin>): List<InstalledPlugin> =
-        plugins.filter { !it.disabled && it.kind == "kino-js" && it.rawRepoBase.isNotBlank() }
+        plugins.filter {
+            !it.disabled && it.kind == "kino-js" && it.rawRepoBase.isNotBlank() && it.hasStream
+        }
 
     /**
      * Queries installed kino JS plugins (in parallel) for direct stream sources for a movie/episode.
@@ -164,6 +180,76 @@ class JsPluginHost(
             }.awaitAll().flatten()
         }
         lastFailures = failures.toList()
+        return out
+    }
+
+    /** Calls `live()` on every enabled JS live adapter, in parallel. */
+    suspend fun fetchLiveChannels(plugins: List<InstalledPlugin>): List<LiveChannel> {
+        installed = plugins
+        val livePlugins = plugins.filter {
+            !it.disabled && it.kind == "kino-js" && it.hasLive && it.rawRepoBase.isNotBlank()
+        }
+        if (livePlugins.isEmpty()) return emptyList()
+        return coroutineScope {
+            livePlugins.map { plugin ->
+                async {
+                    try {
+                        querySlots.withPermit { withView(plugin.id) { queryLivePlugin(plugin) } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+    }
+
+    private suspend fun queryLivePlugin(plugin: InstalledPlugin): List<LiveChannel> {
+        val exported = ensureLoaded(plugin.id, plugin.name, plugin.rawRepoBase, plugin.allowLan)
+        if ("live" !in exported) throw CallError("El plugin no tiene live", "not_supported")
+        val value = callPlugin(plugin.id, "live", JsonObject(emptyMap()), LIVE_MS)
+        val rows = when (value) {
+            is JsonArray -> value
+            is JsonObject -> (value["channels"] as? JsonArray)
+                ?: (value["items"] as? JsonArray)
+                ?: (value["results"] as? JsonArray)
+                ?: emptyList()
+            else -> emptyList()
+        }
+        val seen = HashSet<String>()
+        return rows.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val url = JsPluginMatch.str(o["url"]).ifBlank { JsPluginMatch.str(o["streamUrl"]) }.trim()
+            val name = JsPluginMatch.str(o["name"]).ifBlank { JsPluginMatch.str(o["title"]) }.trim()
+            if (url.isBlank() || name.isBlank()) return@mapNotNull null
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return@mapNotNull null
+            if (!seen.add(url)) return@mapNotNull null
+            LiveChannel(
+                id = liveChannelId(plugin.id, url),
+                name = name.take(120),
+                url = url,
+                logo = JsPluginMatch.str(o["logo"]),
+                group = JsPluginMatch.str(o["group"]).ifBlank { "En vivo" },
+                tvgId = JsPluginMatch.str(o["tvgId"]),
+                tvgName = JsPluginMatch.str(o["tvgName"]).ifBlank { name },
+                epgUrl = JsPluginMatch.str(o["epgUrl"]),
+                userAgent = JsPluginMatch.str(o["userAgent"]),
+                referrer = JsPluginMatch.str(o["referrer"]),
+                headers = liveHeaders(o["headers"]),
+                playlistId = plugin.id,
+                allowLan = plugin.allowLan,
+            )
+        }.take(40)
+    }
+
+    private fun liveHeaders(value: JsonElement?): Map<String, String> {
+        val obj = value as? JsonObject ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((key, el) in obj) {
+            val v = (el as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (key.isNotBlank() && v.isNotBlank()) out[key] = v.take(512)
+        }
         return out
     }
 
@@ -261,28 +347,95 @@ class JsPluginHost(
 
     private suspend fun pluginFetch(params: JsonObject): JsonObject = RustServiceBridge.callRpc("pluginFetch", params)
 
+    /**
+     * A plugin's code + manifest (stale-while-revalidate). Memory first, then the disk cache
+     * (hash-verified); either is returned at once and, when not fresh, re-downloaded in the
+     * background. Only a plugin never seen before waits for the network.
+     */
     private suspend fun getSource(base: String, allowLan: Boolean): Pair<String, JsonObject> {
-        codeCache[base]?.let { (at, code, manifest) ->
-            if (SystemClock.elapsedRealtime() - at < CODE_TTL_MS) return code to manifest
+        codeCache[base]?.let { hit ->
+            if (hit.at == 0L || SystemClock.elapsedRealtime() - hit.at >= CODE_TTL_MS) revalidate(base, allowLan, hit)
+            return hit.code to hit.manifest
         }
-        suspend fun text(url: String): String {
-            val res = pluginFetch(buildJsonObject {
-                put("url", url)
-                put("method", "GET")
-                put("timeoutMs", 10_000)
-                put("allowLan", allowLan)
-            })
-            val ok = (res["ok"] as? JsonPrimitive)?.contentOrNull == "true"
-            val body = JsPluginMatch.str(res["text"])
-            if (!ok || body.isEmpty()) throw CallError("No se pudo descargar $url", "unavailable")
-            return body
+        sourceInflight[base]?.let { job -> return job.await().let { it.code to it.manifest } }
+        val disk = withContext(Dispatchers.IO) { runCatching { diskCache.read(base) }.getOrNull() }
+        // Another caller may have stored a fresher copy while the disk was being read.
+        codeCache[base]?.let { return it.code to it.manifest }
+        if (disk != null) {
+            val entry = SourceEntry(0L, disk.code, disk.codeUrl, disk.manifest)
+            codeCache[base] = entry
+            revalidate(base, allowLan, entry)
+            return entry.code to entry.manifest
         }
-        val manifest = runCatching { json.parseToJsonElement(text("$base/kino-plugin.json")).jsonObject }.getOrDefault(JsonObject(emptyMap()))
-        val entry = JsPluginMatch.str(manifest["entry"]).takeIf { Regex("^[A-Za-z0-9_./-]{1,80}\\.js$").matches(it) && ".." !in it } ?: "plugin.js"
-        val code = text("$base/$entry")
+        return downloadSource(base, allowLan, null).await().let { it.code to it.manifest }
+    }
+
+    /** Background refresh; the next [ensureLoaded] sees new code (if any) and reloads that WebView. */
+    private fun revalidate(base: String, allowLan: Boolean, known: SourceEntry) {
+        downloadSource(base, allowLan, known)
+    }
+
+    /** Drops a plugin's cached code everywhere (memory + disk). */
+    private suspend fun forgetSource(base: String) {
+        codeCache.remove(base)
+        withContext(Dispatchers.IO) { diskCache.remove(base) }
+    }
+
+    /** One deduplicated download of [base] owned by the host scope (outlives a cancelled caller). */
+    private fun downloadSource(base: String, allowLan: Boolean, known: SourceEntry?): Deferred<SourceEntry> {
+        sourceInflight[base]?.let { return it }
+        val job = scope.async(start = CoroutineStart.LAZY) { fetchSource(base, allowLan, known) }
+        sourceInflight.putIfAbsent(base, job)?.let { other ->
+            job.cancel()
+            return other
+        }
+        job.invokeOnCompletion { sourceInflight.remove(base, job) }
+        job.start()
+        return job
+    }
+
+    private suspend fun fetchText(url: String, allowLan: Boolean): String {
+        val res = pluginFetch(buildJsonObject {
+            put("url", url)
+            put("method", "GET")
+            put("timeoutMs", 10_000)
+            put("allowLan", allowLan)
+        })
+        val ok = (res["ok"] as? JsonPrimitive)?.contentOrNull == "true"
+        val body = JsPluginMatch.str(res["text"])
+        if (!ok || body.isEmpty()) throw CallError("No se pudo descargar $url", "unavailable")
+        return body
+    }
+
+    /**
+     * Downloads manifest + code through Rust `pluginFetch`. When the code URL is known from the
+     * previous load both requests run in parallel; if the fresh manifest names another entry,
+     * that code is fetched instead.
+     */
+    private suspend fun fetchSource(base: String, allowLan: Boolean, known: SourceEntry?): SourceEntry = coroutineScope {
+        val manifestJob = async { runCatching { fetchText("$base/kino-plugin.json", allowLan) }.getOrNull() }
+        val guessUrl = known?.codeUrl.orEmpty()
+        val guessJob = if (guessUrl.isNotEmpty()) async { runCatching { fetchText(guessUrl, allowLan) } } else null
+        val manifestText = manifestJob.await()
+        val manifest = if (manifestText == null && known != null) {
+            // Keep the last good manifest (and its entry) when only the manifest failed.
+            known.manifest
+        } else {
+            runCatching { json.parseToJsonElement(manifestText ?: "{}").jsonObject }.getOrDefault(JsonObject(emptyMap()))
+        }
+        val codeUrl = JsPluginCodeCache.codeUrlOf(base, manifest)
+        val code = if (guessJob != null && codeUrl == guessUrl) {
+            guessJob.await().getOrThrow()
+        } else {
+            guessJob?.cancel()
+            fetchText(codeUrl, allowLan)
+        }
         if (code.length > MAX_PLUGIN_CODE_CHARS) throw CallError("El plugin es demasiado grande", "too_large")
-        codeCache[base] = Triple(SystemClock.elapsedRealtime(), code, manifest)
-        return code to manifest
+        val entry = SourceEntry(SystemClock.elapsedRealtime(), code, codeUrl, manifest)
+        codeCache[base] = entry
+        val changed = known == null || known.code != code || known.codeUrl != codeUrl || known.manifest != manifest
+        if (changed) withContext(Dispatchers.IO) { runCatching { diskCache.write(base, codeUrl, code, manifest) } }
+        entry
     }
 
     private fun configDefaults(manifest: JsonObject): JsonObject = buildJsonObject {
@@ -538,9 +691,17 @@ class JsPluginHost(
             } catch (e: JsPluginSecurity.HelperRejectedException) {
                 throw CallError(e.message.orEmpty(), "provider_missing", e.userMessage)
             } ?: throw CallError("Sin proveedor para $door", "provider_missing")
-            val (code, manifest) = getSource(helper.base, false)
+            var (code, manifest) = getSource(helper.base, false)
             if (helper.sha256 != null && JsPluginSecurity.sha256Hex(code) != helper.sha256) {
-                codeCache.remove(helper.base)
+                // The cached copy may just be stale: check the live one once before refusing.
+                forgetSource(helper.base)
+                downloadSource(helper.base, false, null).await().let {
+                    code = it.code
+                    manifest = it.manifest
+                }
+            }
+            if (helper.sha256 != null && JsPluginSecurity.sha256Hex(code) != helper.sha256) {
+                forgetSource(helper.base)
                 throw CallError(
                     "El plugin auxiliar ${helper.repo} no coincide con la versión fijada",
                     "provider_missing",
@@ -696,6 +857,7 @@ class JsPluginHost(
         const val SEARCH_MS = 18_000L
         const val EPISODES_MS = 25_000L
         const val RESOLVE_MS = 65_000L
+        const val LIVE_MS = 45_000L
         const val DOOR_MS = 50_000L
         const val CODE_TTL_MS = 30 * 60_000L
         const val MAX_PLUGIN_CODE_CHARS = 512 * 1024

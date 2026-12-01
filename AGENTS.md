@@ -36,7 +36,7 @@ npm run test:android       # Pruebas JUnit Kotlin
 
 ## Reglas clave
 
-- **Textos visibles en español** (siempre decir **"plugin"**, nunca "addon"; mencionar "Stremio" solo como *"compatible con Stremio"*). Comentarios en inglés.
+- **Textos visibles en español** (siempre decir **"fuente" / "Fuentes"**, nunca "addon" ni "plugin"; mencionar "Stremio" solo como *"compatible con Stremio"*). Comentarios en inglés.
 - **Catálogo:** TMDB (vía el núcleo: listas `cat:*`, `anime:*`, `kids-*`, `find:`, `detail:`, `episodes:`) es la fuente principal de filas, fichas, episodios y buscador. Cinemeta y Kitsu son solo respaldo interno.
 - **3 plugins de sistema, ocultos e inborrables:** Cinemeta, Anime Kitsu y OpenSubtitles v3. No se muestran en Plugins pero siguen funcionando (respaldo de catálogo, ids `kitsu:` antiguos y subtítulos).
 - **Subtítulos:** incrustados → OpenSubtitles v3 → SubDL (solo con `config/subdl.json`, secreto) → SubtitleCat; latino primero.

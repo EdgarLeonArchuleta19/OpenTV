@@ -170,6 +170,28 @@ class StremioClient(
         return clean.removeSuffix("/") + "/manifest.json"
     }
 
+    /** A plain site URL becomes a `live-web` source when no Stremio/kino manifest is found. */
+    private fun liveWebPluginFromUrl(input: String): InstalledPlugin? {
+        val clean = input.trim()
+        if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return null
+        if (Regex("/(?:manifest|kino-plugin)\\.json(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return null
+        if (Regex("\\.(?:m3u8?|mp4|mkv|webm|avi|mov|m4v|ts)(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return null
+        val parsed = runCatching { java.net.URL(clean) }.getOrNull() ?: return null
+        val host = parsed.host.removePrefix("www.").lowercase(Locale.ROOT)
+        if (host.isBlank()) return null
+        val suffix = parsed.path.replace(Regex("[^A-Za-z0-9]"), "").take(24)
+        return InstalledPlugin(
+            id = "liveweb_${host.replace(Regex("[^a-z0-9]"), "")}_$suffix",
+            name = host,
+            url = clean,
+            baseUrl = clean,
+            kind = "live-web",
+            description = "Página en vivo · transmisiones detectadas automáticamente",
+            hasLive = true,
+            types = listOf("tv"),
+        )
+    }
+
     private suspend fun fetchStremioAddonCollection(
         baseUrl: String,
         addonCatalogs: List<JsonObject>,
@@ -222,6 +244,8 @@ class StremioClient(
             val id = obj.str("id").ifBlank { return Result.failure(IllegalStateException("Manifiesto incompleto")) }
             val name = obj.str("name").ifBlank { id }
             val caps = MetaJson.strings(obj["capabilities"])
+            val hasLive = "live" in caps
+            val hasCatalog = "home" in caps || "search" in caps
             return Result.success(
                 PluginInspectResult.Plugin(
                     InstalledPlugin(
@@ -233,10 +257,16 @@ class StremioClient(
                         description = obj.str("description"),
                         logo = resolveLogoUrl(obj.str("icon").ifBlank { obj.str("logo") }, kinoBase),
                         version = obj.str("version"),
-                        hasCatalog = "home" in caps || "search" in caps,
-                        hasStream = "resolve" in caps || "sources" in caps || true,
+                        hasCatalog = hasCatalog,
+                        // A live-only adapter is not queried for movie/episode sources.
+                        hasStream = !hasLive || hasCatalog || "resolve" in caps || "sources" in caps,
                         hasMeta = "episodes" in caps,
-                        types = listOf("movie", "series"),
+                        hasLive = hasLive,
+                        types = when {
+                            hasLive && !hasCatalog -> listOf("tv")
+                            hasLive -> listOf("movie", "series", "tv")
+                            else -> listOf("movie", "series")
+                        },
                         rawRepoBase = kinoBase,
                     ),
                 ),
@@ -246,7 +276,11 @@ class StremioClient(
         // Standard Stremio-compatible manifest.json
         val url = normalizeManifestUrl(input)
         val manifest = getJson(url, ttlMs = 0L)
-            ?: return Result.failure(IllegalStateException("No se pudo leer el manifiesto del plugin"))
+        if (manifest == null) {
+            val liveWeb = liveWebPluginFromUrl(input)
+            if (liveWeb != null) return Result.success(PluginInspectResult.Plugin(liveWeb))
+            return Result.failure(IllegalStateException("No se pudo leer el manifiesto de la fuente"))
+        }
         val id = manifest.str("id").ifBlank { PluginCatalogs.stremioBaseFromUrl(url) }
         val name = manifest.str("name").ifBlank { id }
         val base = url.removeSuffix("/manifest.json").removeSuffix("/")
@@ -433,32 +467,10 @@ class StremioClient(
     /** How many rows [loadCatalogSection] asks for (lets the cache tell a partial result). */
     fun catalogRowCount(section: String, plugins: List<InstalledPlugin>): Int = catalogSpecs(section, plugins).size
 
-    private fun catalogSpecs(section: String, plugins: List<InstalledPlugin>): List<CatalogSpec> {
-        val specs = CatalogRows.specs(section)
-
-        // Add extra catalog rows from user-installed third-party Stremio catalog plugins
-        val extraSpecs = mutableListOf<CatalogSpec>()
-        for (p in plugins) {
-            if (p.disabled || p.kind != "stremio" || p.builtin || p.baseUrl.isBlank()) continue
-            for (cat in p.catalogs) {
-                if (cat.searchRequired) continue
-                val matchesSection = when (section) {
-                    "anime" -> cat.type == "anime"
-                    "movies" -> cat.type == "movie"
-                    "series" -> cat.type == "series"
-                    "home" -> cat.type == "movie" || cat.type == "series"
-                    else -> false
-                }
-                if (matchesSection) {
-                    val rowId = "ext_${p.id}_${cat.type}_${cat.id}"
-                    val rowTitle = "${cat.name} · ${p.name}"
-                    extraSpecs.add(CatalogSpec(rowId, rowTitle, "${p.baseUrl}/catalog/${cat.type}/${cat.id}.json"))
-                }
-            }
-        }
-
-        return specs + extraSpecs.take(6)
-    }
+    /** Plugins never add rows: the app's sections are fixed (TMDB + hidden Cinemeta/Kitsu fallback). */
+    @Suppress("UNUSED_PARAMETER")
+    private fun catalogSpecs(section: String, plugins: List<InstalledPlugin>): List<CatalogSpec> =
+        CatalogRows.specs(section)
 
     /** Spanish title/overview from TMDB (via the Rust core) for an IMDb id; null when unavailable. */
     data class SpanishInfo(val tmdbId: String, val kind: String, val title: String, val overview: String)
@@ -549,7 +561,8 @@ class StremioClient(
         }
         val seasons = parsed.seasons.ifEmpty { episodes.map { it.season }.distinct().sorted() }
         val related = parsed.related.ifEmpty {
-            cinemetaRelated(parsed.item, if (parsed.item.isSeries) "series" else "movie")
+            if (parsed.item.isAnime) animeRelated(parsed.item)
+            else cinemetaRelated(parsed.item, if (parsed.item.isSeries) "series" else "movie")
         }
         return TitleDetail(item = parsed.item, episodes = episodes, seasons = seasons, related = related)
     }
@@ -589,6 +602,43 @@ class StremioClient(
             ?.get("meta") as? JsonObject
         val all = MetaJson.parseEpisodes(meta?.get("videos"), imdb, thumb)
         return if (season == null) all else all.filter { it.season == season }
+    }
+
+    /** "Similares" for anime: TMDB related via IMDb id when present, then TMDB popular anime, then Kitsu. */
+    private suspend fun animeRelated(item: MediaItem, metaImdbId: String = ""): List<MediaItem> {
+        val normTitle = item.title.trim().lowercase()
+        val keep: (MediaItem) -> Boolean = {
+            it.id != item.id && (normTitle.isEmpty() || it.title.trim().lowercase() != normTitle)
+        }
+        if (metaImdbId.startsWith("tt")) {
+            val res = runCatching {
+                RustServiceBridge.callRpc("tmdb", buildJsonObject { put("list", "detail:$metaImdbId") })
+            }.getOrNull()
+            val fromImdb = TmdbDetail.parseDetail(res, item)?.related?.filter(keep)?.take(14).orEmpty()
+            if (fromImdb.isNotEmpty()) return fromImdb
+        }
+        val fromCore = runCatching {
+            val res = RustServiceBridge.callRpc("tmdb", buildJsonObject { put("list", "anime:popular") })
+            MetaJson.arr(res?.get("items")).mapNotNull { el ->
+                (el as? JsonObject)?.let { SectionContent.kidsTmdbItem(it, "Similares", anime = true) }
+            }
+        }.getOrDefault(emptyList()).filter(keep).take(14)
+        if (fromCore.isNotEmpty()) return fromCore
+
+        val primaryGenre = item.genres.firstOrNull {
+            !it.equals("Animation", ignoreCase = true) && !it.equals("Anime", ignoreCase = true)
+        }
+        val url = if (!primaryGenre.isNullOrBlank()) {
+            "https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-popular/genre=${URLEncoder.encode(primaryGenre, "UTF-8")}.json"
+        } else {
+            "https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-popular.json"
+        }
+        val relObj = getJson(url)
+        return MetaJson.arr(relObj?.get("metas"))
+            .mapNotNull { parseMetaSummary(it, "", "Similares", true) }
+            .filter(keep)
+            .distinctBy { it.id }
+            .take(14)
     }
 
     /** "Similares" from Cinemeta's top catalog of the title's primary genre. */
@@ -667,8 +717,13 @@ class StremioClient(
             (it as? JsonObject)?.str("source")
         }.orEmpty()
 
-        // Related titles from primary genre
-        val related = if (reqType != "anime") cinemetaRelated(enrichedItem, reqType) else emptyList()
+        // Related titles ("Quizás te guste"): anime stays anime-only.
+        val metaImdb = metaObj?.str("imdb_id").orEmpty().trim()
+        val related = if (reqType == "anime" || enrichedItem.isAnime) {
+            animeRelated(enrichedItem, metaImdb)
+        } else {
+            cinemetaRelated(enrichedItem, reqType)
+        }
 
         TitleDetail(
             item = esItem,

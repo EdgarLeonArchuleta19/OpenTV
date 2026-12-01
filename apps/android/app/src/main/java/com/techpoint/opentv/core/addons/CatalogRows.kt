@@ -70,51 +70,146 @@ object CatalogRows {
 
     private fun cin(path: String) = "$CINEMETA/catalog/$path.json"
 
-    fun specs(section: String): List<CatalogSpec> = when (section) {
-        "home" -> listOf(
-            CatalogSpec("home_trend_movies", "Tendencias de la semana · Películas", cin("movie/top"), listOf("cat:movie:trending")),
-            CatalogSpec("home_trend_series", "Tendencias de la semana · Series", cin("series/top"), listOf("cat:tv:trending")),
-            CatalogSpec("home_pop_movies", "Popular · Películas", cin("movie/imdbRating"), listOf("cat:movie:popular")),
-            CatalogSpec("home_pop_series", "Popular · Series", cin("series/imdbRating"), listOf("cat:tv:popular")),
-            CatalogSpec("action_movies", "Acción y aventura", cin("movie/top/genre=Action"), listOf(movieGenre(MOVIE_ACTION))),
-            CatalogSpec("scifi_movies", "Ciencia ficción", cin("movie/top/genre=Sci-Fi"), listOf(movieGenre(MOVIE_SCIFI))),
-            CatalogSpec("comedy_movies", "Comedia", cin("movie/top/genre=Comedy"), listOf(movieGenre(MOVIE_COMEDY))),
-        )
-        "movies" -> listOf(
-            CatalogSpec("m_trend", "Tendencias de la semana", cin("movie/top"), listOf("cat:movie:trending")),
-            CatalogSpec("m_rating", "Popular · Películas", cin("movie/imdbRating"), listOf("cat:movie:popular")),
-            CatalogSpec("m_action", "Acción", cin("movie/top/genre=Action"), listOf(movieGenre(MOVIE_ACTION))),
-            CatalogSpec("m_horror", "Terror y suspenso", cin("movie/top/genre=Horror"), listOf(movieGenre(MOVIE_HORROR))),
-            CatalogSpec("m_scifi", "Ciencia ficción", cin("movie/top/genre=Sci-Fi"), listOf(movieGenre(MOVIE_SCIFI))),
-            CatalogSpec("m_comedy", "Comedia", cin("movie/top/genre=Comedy"), listOf(movieGenre(MOVIE_COMEDY))),
-            CatalogSpec("m_drama", "Drama", cin("movie/top/genre=Drama"), listOf(movieGenre(MOVIE_DRAMA))),
-        )
-        "series" -> listOf(
-            CatalogSpec("s_trend", "Tendencias de la semana", cin("series/top"), listOf("cat:tv:trending")),
-            CatalogSpec("s_rating", "Popular · Series", cin("series/imdbRating"), listOf("cat:tv:popular")),
-            CatalogSpec("s_drama", "Drama", cin("series/top/genre=Drama"), listOf(tvGenre(TV_DRAMA))),
-            CatalogSpec("s_crime", "Crimen y misterio", cin("series/top/genre=Crime"), listOf(tvGenre(TV_CRIME))),
-            CatalogSpec("s_scifi", "Ciencia ficción y fantasía", cin("series/top/genre=Sci-Fi"), listOf(tvGenre(TV_SCIFI_FANTASY))),
-            CatalogSpec("s_comedy", "Comedia", cin("series/top/genre=Comedy"), listOf(tvGenre(TV_COMEDY))),
-        )
-        // Rule: Kids = all-ages ratings (MX "AA"/"A", US "G"/"PG" fallback; TV needs the Kids
-        // genre) from TMDB; without a TMDB key, Cinemeta's Family genre (never general Animation).
-        "kids" -> listOf(
-            CatalogSpec("k_movies", "Películas para todos", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_POPULAR), "Películas familiares"),
-            CatalogSpec("k_series", "Series infantiles", cin("series/top/genre=Family"), listOf(SectionContent.KIDS_TV_POPULAR), "Series para toda la familia"),
-            CatalogSpec("k_animated", "Animadas para niños", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_ANIMATED), "Favoritas de la familia"),
-            CatalogSpec("k_series_top", "Las favoritas de los niños", cin("series/imdbRating/genre=Family"), listOf(SectionContent.KIDS_TV_TOP), "Series favoritas de la familia"),
-        )
-        // Rule: Anime rows only hold anime. TMDB lists first (IMDb ids, Spanish text); then the
-        // Kitsu season list / Kitsu plugin catalogs (`kitsu:` ids) as hidden fallbacks.
-        "anime" -> listOf(
-            CatalogSpec("a_season", "Tendencias de la temporada", "$KITSU/catalog/anime/kitsu-anime-trending.json", listOf("anime:season", SectionContent.ANIME_SEASON), "Tendencias del anime"),
-            CatalogSpec("a_airing", "En emisión", "$KITSU/catalog/anime/kitsu-anime-airing.json", listOf("anime:airing")),
-            CatalogSpec("a_popular", "Más populares", "$KITSU/catalog/anime/kitsu-anime-popular.json", listOf("anime:popular")),
-            CatalogSpec("a_rated", "Mejor valorados", "$KITSU/catalog/anime/kitsu-anime-rating.json", listOf("anime:top")),
-            CatalogSpec("a_movies", "Películas de anime", "", listOf("anime:movies")),
-        )
-        else -> emptyList()
+    private fun hashSeed(s: String): Int {
+        var h = 0x811c9dc5.toInt()
+        for (ch in s) {
+            h = (h xor ch.code) * 0x01000193
+        }
+        return h
+    }
+
+    /** Picks [count] distinct rows deterministically for [seedKey] (stable all day, rotates daily). */
+    fun <T> pickDailyRows(pool: List<T>, count: Int, seedKey: String): List<T> {
+        if (pool.size <= count) return pool
+        var state = hashSeed(seedKey).toUInt()
+        val shuffled = pool.toMutableList()
+        for (i in shuffled.lastIndex downTo 1) {
+            state = state * 1664525u + 1013904223u
+            val j = (state % (i + 1).toUInt()).toInt()
+            val tmp = shuffled[i]
+            shuffled[i] = shuffled[j]
+            shuffled[j] = tmp
+        }
+        return shuffled.take(count)
+    }
+
+    /** Maps "YYYY-MM-DD" to a 3-day bucket ("p:<n>") so bottom rows rotate every 3 days. */
+    fun rotationPeriodKey(dayKey: String = SectionContent.localDayKey(), periodDays: Int = 3): String {
+        val parts = dayKey.trim().split('-')
+        if (parts.size != 3) return dayKey
+        val y = parts[0].toIntOrNull() ?: return dayKey
+        val m = parts[1].toIntOrNull() ?: return dayKey
+        val d = parts[2].toIntOrNull() ?: return dayKey
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+        cal.clear()
+        cal.set(y, m - 1, d, 0, 0, 0)
+        val days = cal.timeInMillis / 86_400_000L
+        return "p:${days / periodDays.coerceAtLeast(1)}"
+    }
+
+    fun specs(section: String, dayKey: String = SectionContent.localDayKey()): List<CatalogSpec> {
+        val period = rotationPeriodKey(dayKey, 3)
+        return when (section) {
+            "home" -> {
+                val rotating = listOf(
+                    CatalogSpec("spanish_movies", "Cine en español", cin("movie/top/genre=Drama"), listOf("cat:movie:spanish")),
+                    CatalogSpec("classic_movies", "Clásicas inolvidables", cin("movie/imdbRating"), listOf("cat:movie:classics")),
+                    CatalogSpec("short_movies", "Cortas · ≤ 90 min", cin("movie/top/genre=Comedy"), listOf("cat:movie:short:90")),
+                    CatalogSpec("home_miniseries", "Miniseries para maratonear", cin("series/imdbRating"), listOf("cat:tv:miniseries")),
+                    CatalogSpec("home_gems", "Joyas ocultas", cin("movie/imdbRating"), listOf("cat:movie:hidden_gems")),
+                    CatalogSpec("home_90s", "Clásicas de los 90", cin("movie/imdbRating"), listOf("cat:movie:90s")),
+                    CatalogSpec("home_2000s", "Nostalgia de los 2000", cin("movie/top"), listOf("cat:movie:2000s")),
+                    CatalogSpec("home_korean", "Doramas y series coreanas", cin("series/top/genre=Drama"), listOf("cat:tv:korean")),
+                    CatalogSpec("home_fantasy", "Fantasía", cin("movie/top/genre=Fantasy"), listOf("cat:movie:fantasy")),
+                    CatalogSpec("home_doc", "Documentales", cin("movie/top/genre=Documentary"), listOf("cat:movie:doc")),
+                    CatalogSpec("home_horror", "Terror y suspenso", cin("movie/top/genre=Horror"), listOf(movieGenre(MOVIE_HORROR))),
+                    CatalogSpec("home_romance", "Romance", cin("movie/top/genre=Romance"), listOf(movieGenre(10749))),
+                )
+                listOf(
+                    CatalogSpec("home_trend_movies", "Tendencias de la semana · Películas", cin("movie/top"), listOf("cat:movie:trending")),
+                    CatalogSpec("home_trend_series", "Tendencias de la semana · Series", cin("series/top"), listOf("cat:tv:trending")),
+                    CatalogSpec("home_pop_movies", "Popular · Películas", cin("movie/imdbRating"), listOf("cat:movie:popular")),
+                    CatalogSpec("home_pop_series", "Popular · Series", cin("series/imdbRating"), listOf("cat:tv:popular")),
+                    CatalogSpec("action_movies", "Acción y aventura", cin("movie/top/genre=Action"), listOf(movieGenre(MOVIE_ACTION))),
+                    CatalogSpec("scifi_movies", "Ciencia ficción", cin("movie/top/genre=Sci-Fi"), listOf(movieGenre(MOVIE_SCIFI))),
+                    CatalogSpec("comedy_movies", "Comedia", cin("movie/top/genre=Comedy"), listOf(movieGenre(MOVIE_COMEDY))),
+                ) + pickDailyRows(rotating, 2, "rows:home:$period")
+            }
+            "movies" -> {
+                val rotating = listOf(
+                    CatalogSpec("m_classics", "Clásicas inolvidables", cin("movie/imdbRating"), listOf("cat:movie:classics")),
+                    CatalogSpec("m_short", "Cortas · ≤ 90 min", cin("movie/top/genre=Comedy"), listOf("cat:movie:short:90")),
+                    CatalogSpec("m_spanish", "Cine en español", cin("movie/top/genre=Drama"), listOf("cat:movie:spanish")),
+                    CatalogSpec("m_gems", "Joyas ocultas", cin("movie/imdbRating"), listOf("cat:movie:hidden_gems")),
+                    CatalogSpec("m_90s", "Clásicas de los 90", cin("movie/imdbRating"), listOf("cat:movie:90s")),
+                    CatalogSpec("m_2000s", "Nostalgia de los 2000", cin("movie/top"), listOf("cat:movie:2000s")),
+                    CatalogSpec("m_fantasy", "Fantasía", cin("movie/top/genre=Fantasy"), listOf("cat:movie:fantasy")),
+                    CatalogSpec("m_war", "Bélicas e historia", cin("movie/top/genre=War"), listOf("cat:movie:war")),
+                    CatalogSpec("m_doc", "Documentales", cin("movie/top/genre=Documentary"), listOf("cat:movie:doc")),
+                    CatalogSpec("m_romance", "Romance", cin("movie/top/genre=Romance"), listOf(movieGenre(10749))),
+                    CatalogSpec("m_crime", "Crimen", cin("movie/top/genre=Crime"), listOf(movieGenre(80))),
+                    CatalogSpec("m_thriller", "Suspenso", cin("movie/top/genre=Thriller"), listOf(movieGenre(53))),
+                )
+                listOf(
+                    CatalogSpec("m_trend", "Tendencias de la semana", cin("movie/top"), listOf("cat:movie:trending")),
+                    CatalogSpec("m_rating", "Popular · Películas", cin("movie/imdbRating"), listOf("cat:movie:popular")),
+                    CatalogSpec("m_action", "Acción", cin("movie/top/genre=Action"), listOf(movieGenre(MOVIE_ACTION))),
+                    CatalogSpec("m_horror", "Terror y suspenso", cin("movie/top/genre=Horror"), listOf(movieGenre(MOVIE_HORROR))),
+                    CatalogSpec("m_scifi", "Ciencia ficción", cin("movie/top/genre=Sci-Fi"), listOf(movieGenre(MOVIE_SCIFI))),
+                    CatalogSpec("m_comedy", "Comedia", cin("movie/top/genre=Comedy"), listOf(movieGenre(MOVIE_COMEDY))),
+                    CatalogSpec("m_drama", "Drama", cin("movie/top/genre=Drama"), listOf(movieGenre(MOVIE_DRAMA))),
+                ) + pickDailyRows(rotating, 2, "rows:movies:$period")
+            }
+            "series" -> {
+                val rotating = listOf(
+                    CatalogSpec("s_mini", "Miniseries", cin("series/imdbRating"), listOf("cat:tv:miniseries")),
+                    CatalogSpec("s_spanish", "Series en español", cin("series/top/genre=Drama"), listOf("cat:tv:spanish")),
+                    CatalogSpec("s_korean", "Doramas y series coreanas", cin("series/top/genre=Drama"), listOf("cat:tv:korean")),
+                    CatalogSpec("s_doc", "Docuseries", cin("series/top/genre=Documentary"), listOf("cat:tv:doc")),
+                    CatalogSpec("s_action", "Acción y aventura", cin("series/top/genre=Action"), listOf(tvGenre(10759))),
+                    CatalogSpec("s_mystery", "Misterio", cin("series/top/genre=Mystery"), listOf(tvGenre(9648))),
+                    CatalogSpec("s_top_rated", "Mejor valoradas", cin("series/imdbRating"), listOf("cat:tv:top")),
+                )
+                listOf(
+                    CatalogSpec("s_trend", "Tendencias de la semana", cin("series/top"), listOf("cat:tv:trending")),
+                    CatalogSpec("s_rating", "Popular · Series", cin("series/imdbRating"), listOf("cat:tv:popular")),
+                    CatalogSpec("s_drama", "Drama", cin("series/top/genre=Drama"), listOf(tvGenre(TV_DRAMA))),
+                    CatalogSpec("s_crime", "Crimen y misterio", cin("series/top/genre=Crime"), listOf(tvGenre(TV_CRIME))),
+                    CatalogSpec("s_scifi", "Ciencia ficción y fantasía", cin("series/top/genre=Sci-Fi"), listOf(tvGenre(TV_SCIFI_FANTASY))),
+                    CatalogSpec("s_comedy", "Comedia", cin("series/top/genre=Comedy"), listOf(tvGenre(TV_COMEDY))),
+                ) + pickDailyRows(rotating, 2, "rows:series:$period")
+            }
+            // Rule: Kids = all-ages ratings (MX "AA"/"A", US "G"/"PG" fallback; TV needs the Kids
+            // genre) from TMDB; without a TMDB key, Cinemeta's Family genre (never general Animation).
+            "kids" -> listOf(
+                CatalogSpec("k_movies", "Películas para todos", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_POPULAR), "Películas familiares"),
+                CatalogSpec("k_series", "Series infantiles", cin("series/top/genre=Family"), listOf(SectionContent.KIDS_TV_POPULAR), "Series para toda la familia"),
+                CatalogSpec("k_animated", "Animadas para niños", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_ANIMATED), "Favoritas de la familia"),
+                CatalogSpec("k_series_top", "Las favoritas de los niños", cin("series/imdbRating/genre=Family"), listOf(SectionContent.KIDS_TV_TOP), "Series favoritas de la familia"),
+            )
+            // Rule: Anime rows only hold anime. TMDB lists first (IMDb ids, Spanish text); then the
+            // Kitsu season list / Kitsu plugin catalogs (`kitsu:` ids) as hidden fallbacks.
+            "anime" -> {
+                val rotating = listOf(
+                    CatalogSpec("a_action", "Acción y aventura", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Action.json", listOf("anime:action")),
+                    CatalogSpec("a_classics", "Clásicos del anime", "$KITSU/catalog/anime/kitsu-anime-rating.json", listOf("anime:classics")),
+                    CatalogSpec("a_scifi", "Fantasía y ciencia ficción", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Fantasy.json", listOf("anime:scifi")),
+                    CatalogSpec("a_comedy", "Comedia anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Comedy.json", listOf("anime:comedy")),
+                    CatalogSpec("a_drama", "Drama anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Drama.json", listOf("anime:drama")),
+                    CatalogSpec("a_romance", "Romance anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Romance.json", listOf("anime:romance")),
+                    CatalogSpec("a_mystery", "Misterio y thriller anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Mystery.json", listOf("anime:mystery")),
+                )
+                listOf(
+                    CatalogSpec("a_season", "Tendencias de la temporada", "$KITSU/catalog/anime/kitsu-anime-trending.json", listOf("anime:season", SectionContent.ANIME_SEASON), "Tendencias del anime"),
+                    CatalogSpec("a_airing", "En emisión", "$KITSU/catalog/anime/kitsu-anime-airing.json", listOf("anime:airing")),
+                    CatalogSpec("a_popular", "Más populares", "$KITSU/catalog/anime/kitsu-anime-popular.json", listOf("anime:popular")),
+                    CatalogSpec("a_rated", "Mejor valorados", "$KITSU/catalog/anime/kitsu-anime-rating.json", listOf("anime:top")),
+                ) + pickDailyRows(rotating, 2, "rows:anime:$period") + listOf(
+                    CatalogSpec("a_movies", "Películas de anime", "", listOf("anime:movies")),
+                )
+            }
+            else -> emptyList()
+        }
     }
 
     /** How a core list's items are mapped. */

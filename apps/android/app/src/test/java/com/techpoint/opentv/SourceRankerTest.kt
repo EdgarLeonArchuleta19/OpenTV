@@ -273,7 +273,9 @@ class SourceRankerTest {
         val subs = SourceRanker.enrich(tor("2", "Movie 720p English VOSE", "i"))
         val orig = SourceRanker.enrich(StreamSource(id = "3", addonId = "j", addonName = "J", title = "Server 1", url = "https://x.example/a.m3u8"))
         assertEquals("Latino + Inglés", SourceRanker.plainLanguageLabel(lat))
-        assertEquals("Subtitulado", SourceRanker.plainLanguageLabel(subs))
+        // Audio stays visible; the Spanish subtitles show in the row's subtitle chip.
+        assertEquals("Inglés", SourceRanker.plainLanguageLabel(subs))
+        assertEquals("Español", SourceRanker.subtitleLangsLabel(subs))
         assertEquals("Idioma original", SourceRanker.plainLanguageLabel(orig))
         assertEquals("Auto", SourceRanker.qualityLabel(orig))
         val opts = SourceRanker.pickerFilterOptions(listOf(lat, subs, orig))
@@ -319,5 +321,30 @@ class SourceRankerTest {
         SourceRanker.recordHealth(a, false)
         assertEquals(listOf("b", "c", "a"), SourceRanker.rank(listOf(a, b, c), prefs1080, capsAll, env = env).map { it.id })
         SourceRanker.resetHealth()
+    }
+
+    @Test
+    fun `reads subtitle languages announced by the release name`() {
+        assertEquals(listOf("latino"), SourceRanker.detectSubtitleLangs("Movie.2023.1080p.WEB-DL.Sub.Latino.mkv"))
+        assertEquals(listOf("es", "en"), SourceRanker.detectSubtitleLangs("Serie S01E02 [Subs Esp + Eng]"))
+        assertEquals(listOf("es"), SourceRanker.detectSubtitleLangs("Pelicula (VOSE) 720p"))
+        assertEquals(listOf("multi"), SourceRanker.detectSubtitleLangs("Movie 2160p MULTi-SUBS HEVC"))
+        assertEquals(listOf("en"), SourceRanker.detectSubtitleLangs("Anime - 05 [1080p] ESub"))
+        assertEquals(listOf("latino"), SourceRanker.detectSubtitleLangs("Película subtitulada en español latino"))
+        assertEquals(emptyList<String>(), SourceRanker.detectSubtitleLangs("Movie 1080p Latino Dual Audio"))
+        val src = SourceRanker.enrich(
+            StreamSource(id = "s", addonId = "t", addonName = "T", name = "1080p", title = "Movie 1080p English Sub Latino", infoHash = "ddd"),
+        )
+        assertEquals(listOf("latino"), src.subLangs)
+        assertFalse("latino" in src.langs)
+        assertTrue(src.hasSubsEs)
+        assertEquals("Latino", SourceRanker.subtitleLangsLabel(src))
+    }
+
+    @Test
+    fun rowSubtitleLangsJoinsNameAndExternalLikePc() {
+        assertEquals(listOf("latino", "en"), SourceRanker.rowSubtitleLangs(listOf("en"), listOf("latino")))
+        assertEquals(listOf("es", "en", "multi"), SourceRanker.rowSubtitleLangs(listOf("multi"), listOf("es", "en")))
+        assertEquals(emptyList<String>(), SourceRanker.rowSubtitleLangs(emptyList(), null))
     }
 }

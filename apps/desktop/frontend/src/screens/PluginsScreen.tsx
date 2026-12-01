@@ -29,6 +29,7 @@ interface PluginsScreenProps {
   onRemovePlugin: (url: string) => void;
   onSetAllowLan: (url: string, allow: boolean) => void;
   onAddM3u: (pl: M3uPlaylist) => void;
+  onToggleM3uEnabled?: (url: string) => void;
   onRemoveM3u: (url: string) => void;
   onUpdateSourcePrefs: (fn: (cur: SourcePrefs) => SourcePrefs) => void;
   onBack?: () => void;
@@ -74,6 +75,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
   onRemovePlugin,
   onSetAllowLan,
   onAddM3u,
+  onToggleM3uEnabled,
   onRemoveM3u,
   onUpdateSourcePrefs,
   onBack,
@@ -229,11 +231,11 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
               if (r.kind === 'plugin') { onUpsertPlugin(r.plugin); added++; }
             } catch { /* skip bad addon */ }
           }
-          if (added === 0) throw new Error('No se pudo instalar ningún plugin de la colección');
-          onToast(`Colección “${inspected.name}”: ${added} plugins agregados`);
+          if (added === 0) throw new Error('No se pudo instalar ninguna fuente de la colección');
+          onToast(`Colección “${inspected.name}”: ${added} fuentes agregadas`);
         } else {
           onUpsertPlugin(inspected.plugin);
-          onToast(`Plugin “${inspected.plugin.name}” agregado`);
+          onToast(`Fuente “${inspected.plugin.name}” agregada`);
         }
         setAddOpen(false); setManualInput(''); setManualName('');
         return;
@@ -251,7 +253,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         throw pluginErr;
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo instalar el plugin');
+      onToast(err instanceof Error ? err.message : 'No se pudo instalar la fuente');
     } finally {
       setInstallingUrl('');
     }
@@ -345,8 +347,8 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
               onTogglePluginDisabled(p.url);
               onToast(p.disabled ? `“${p.name}” activado` : `“${p.name}” desactivado`);
             }}
-            title={p.disabled ? 'Activar plugin' : 'Desactivar plugin'}
-            aria-label={p.disabled ? 'Activar plugin' : 'Desactivar plugin'}
+            title={p.disabled ? 'Activar fuente' : 'Desactivar fuente'}
+            aria-label={p.disabled ? 'Activar fuente' : 'Desactivar fuente'}
             aria-pressed={!p.disabled}
             className={`flex h-9 w-9 items-center justify-center rounded-full border transition cursor-pointer ${
               p.disabled
@@ -374,7 +376,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
             type="button"
             onClick={() => {
               onRemovePlugin(p.url);
-              onToast(`Plugin “${p.name}” quitado`);
+              onToast(`Fuente “${p.name}” quitada`);
             }}
             title="Quitar"
             className="flex h-9 w-9 items-center justify-center rounded-full border border-fg/[0.08] text-[#eceae6]/50 light:text-muted transition hover:border-transparent hover:bg-[#e59a91] hover:text-[#1a1212] cursor-pointer"
@@ -389,12 +391,13 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         <div className="mt-0.5 truncate text-[12.5px] text-[#eceae6]/42 light:text-muted">
           {[
             p.hasCatalog ? 'Catálogo' : null,
+            isLiveTvPlugin(p) ? 'TV en vivo' : null,
             p.hasStream ? 'Fuentes' : null,
             p.hasSubtitles ? 'Subtítulos' : null,
             p.kind === 'kino-js' ? 'Aislado' : null,
           ]
             .filter(Boolean)
-            .join(' · ') || 'Plugin'}
+            .join(' · ') || 'Fuente'}
         </div>
         <p className="mt-2 line-clamp-2 min-h-[2.8em] text-[13px] leading-[1.42] text-[#eceae6]/55 light:text-muted">
           {p.description || p.url}
@@ -409,22 +412,51 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
       className="flex flex-col gap-3 rounded-[18px] border border-fg/[0.06] bg-surface p-5"
     >
       <div className="flex items-start justify-between gap-2">
-        <PluginIcon id={m.id} name={m.name} url={m.url} kind="m3u" />
-        <button
-          type="button"
-          onClick={() => {
-            onRemoveM3u(m.url);
-            onToast(`Lista “${m.name}” quitada`);
-          }}
-          title="Quitar lista"
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-fg/[0.08] text-[#eceae6]/50 light:text-muted transition hover:border-transparent hover:bg-[#e59a91] hover:text-[#1a1212] cursor-pointer"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <div className={m.enabled ? '' : 'opacity-45'}>
+          <PluginIcon id={m.id} name={m.name} url={m.url} kind="m3u" />
+        </div>
+        <div className="flex items-center gap-1.5">
+          {onToggleM3uEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleM3uEnabled(m.url);
+                onToast(m.enabled ? `“${m.name}” desactivada` : `“${m.name}” activada`);
+              }}
+              title={m.enabled ? 'Desactivar lista' : 'Activar lista'}
+              aria-label={m.enabled ? 'Desactivar lista' : 'Activar lista'}
+              aria-pressed={m.enabled}
+              className={`flex h-9 w-9 items-center justify-center rounded-full border transition cursor-pointer ${
+                m.enabled
+                  ? 'border-[#7ee2a8]/45 bg-[#7ee2a8]/15 text-[#7ee2a8] light:text-[#15803d]'
+                  : 'border-fg/[0.10] bg-transparent text-fg/35 light:text-faint hover:border-fg/25 hover:text-fg/70'
+              }`}
+            >
+              {m.enabled ? (
+                <Power className="h-4 w-4" strokeWidth={2.6} />
+              ) : (
+                <PowerOff className="h-4 w-4" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onRemoveM3u(m.url);
+              onToast(`Lista “${m.name}” quitada`);
+            }}
+            title="Quitar lista"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-fg/[0.08] text-[#eceae6]/50 light:text-muted transition hover:border-transparent hover:bg-[#e59a91] hover:text-[#1a1212] cursor-pointer"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-      <div className="min-w-0">
+      <div className={`min-w-0 ${m.enabled ? '' : 'opacity-45'}`}>
         <div className="truncate text-[17px] font-bold text-[#eceae6] light:text-fg">{m.name}</div>
-        <div className="mt-0.5 truncate text-[12.5px] text-[#eceae6]/42 light:text-muted">TV en vivo · Lista M3U</div>
+        <div className="mt-0.5 truncate text-[12.5px] text-[#eceae6]/42 light:text-muted">
+          TV en vivo · Lista M3U · {m.enabled ? 'En uso' : 'Sin usar'}
+        </div>
         <p className="mt-2 line-clamp-2 text-[13px] text-[#eceae6]/55 light:text-muted">{m.description || m.url}</p>
       </div>
     </div>
@@ -457,7 +489,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
                 <ChevronLeft className="h-5 w-5" />
               </button>
             )}
-            <h1 className="font-display text-[32px] font-bold tracking-[-0.02em] text-fg">Plugins</h1>
+            <h1 className="font-display text-[32px] font-bold tracking-[-0.02em] text-fg">Fuentes</h1>
           </div>
         )}
 
@@ -495,7 +527,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
             className="flex h-11 items-center gap-2 rounded-[14px] px-5 text-[14px] font-bold transition hover:brightness-90 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            <span>Agregar plugin</span>
+            <span>Agregar fuente</span>
           </button>
         </div>
 
@@ -503,18 +535,18 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
           <div className="space-y-9">
             <section className="space-y-4">
               <div className="flex items-baseline justify-between gap-3 px-1">
-                <h3 className="text-[17px] font-bold text-[#eceae6] light:text-fg">Mis plugins</h3>
+                <h3 className="text-[17px] font-bold text-[#eceae6] light:text-fg">Mis fuentes</h3>
                 {!hasSourcePlugin && (
                   <span className="truncate text-[12.5px] font-semibold text-[#e5b26b] light:text-[#9a5b0a]">
-                    Sin plugin de fuentes no se puede reproducir
+                    Sin fuentes de video no se puede reproducir
                   </span>
                 )}
               </div>
-              {renderGroup('Películas y series', userVod.map(renderInstalledCard), 'Sin plugins de películas y series.')}
+              {renderGroup('Películas y series', userVod.map(renderInstalledCard), 'Sin fuentes de películas y series.')}
               {renderGroup(
                 'TV en vivo',
                 [...userLive.map(renderInstalledCard), ...m3uPlaylists.map(renderM3uCard)],
-                'Sin listas ni plugins de TV en vivo.',
+                'Sin listas ni fuentes de TV en vivo.',
               )}
             </section>
           </div>
@@ -571,7 +603,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
             ))}
 
             {communitySections.length === 0 && recommendedCommunity.length === 0 && (
-              <div className="py-12 text-center text-[14.5px] text-fg/45 light:text-muted">No encontramos plugins con ese filtro.</div>
+              <div className="py-12 text-center text-[14.5px] text-fg/45 light:text-muted">No encontramos fuentes con ese filtro.</div>
             )}
           </div>
         )}
@@ -639,7 +671,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
             className="ot-fade-up w-full max-w-lg space-y-4 rounded-[24px] border border-fg/10 bg-surface p-7 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-[22px] font-bold text-fg">Agregar plugin</h2>
+              <h2 className="font-display text-[22px] font-bold text-fg">Agregar fuente</h2>
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
@@ -654,7 +686,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
               <code className="rounded bg-fg/[0.07] px-1.5 py-0.5 font-mono text-[12px] text-fg/80">
                 manifest.json
               </code>
-              ), un repositorio GitHub, una lista M3U o usa una cuenta Xtream.
+              ), un repositorio GitHub, una lista M3U, una página de TV en vivo o usa una cuenta Xtream.
             </p>
 
             <input
@@ -801,7 +833,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
               {configPlugin.kind === 'stremio' && !configPlugin.builtin && (
                 <div className="flex items-center justify-between gap-3 rounded-[16px] border border-fg/[0.08] bg-fg/[0.04] p-4">
                   <div>
-                    <div className="text-[14.5px] font-semibold text-fg">Configuración web del plugin</div>
+                    <div className="text-[14.5px] font-semibold text-fg">Configuración web de la fuente</div>
                     <div className="text-[12.5px] text-fg/50 light:text-muted">Abre la página del proveedor en tu navegador.</div>
                   </div>
                   <button
@@ -822,7 +854,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
                     <div>
                       <div className="text-[14.5px] font-semibold text-fg">Red de tu casa</div>
                       <div className="text-[12.5px] text-fg/50 light:text-muted">
-                        Permite que este plugin aislado consulte servidores en tu red local (nunca este mismo equipo).
+                        Permite que esta fuente aislada consulte servidores en tu red local (nunca este mismo equipo).
                       </div>
                     </div>
                   </div>

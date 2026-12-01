@@ -35,11 +35,14 @@ object SubtitleOrder {
         }
     }
 
-    /** True for Latin-American Spanish codes/labels: es-419, es-MX, spn/ea (OpenSubtitles), "latino". */
+    /**
+     * True for Latin-American Spanish codes/labels: es-419, es-MX, spl/ea (OpenSubtitles), "latino".
+     * OpenSubtitles' "spn" is Spanish from Spain, same table as PC (subtitles.ts / stremio.ts langName).
+     */
     fun isLatamSpanish(lang: String, label: String = ""): Boolean {
         val l = lang.trim().lowercase(Locale.ROOT).replace('_', '-')
         val lab = label.lowercase(Locale.ROOT)
-        if (l == "spn" || l == "ea" || l == "es-la" || l == "lat") return true
+        if (l == "spl" || l == "ea" || l == "es-la" || l == "lat") return true
         if ("latin" in lab || "latam" in lab || "latinoam" in lab) return true
         val base = l.substringBefore('-')
         val region = l.substringAfter('-', "")
@@ -49,7 +52,7 @@ object SubtitleOrder {
     fun isSpanish(lang: String, label: String = ""): Boolean {
         val l = lang.trim().lowercase(Locale.ROOT)
         val base = l.substringBefore('-').substringBefore('_')
-        return isLatamSpanish(lang, label) || base == "es" || base == "spa" || l == "spanish" ||
+        return isLatamSpanish(lang, label) || base == "es" || base == "spa" || base == "spn" || l == "spanish" ||
             label.lowercase(Locale.ROOT).let { it.startsWith("español") || it.startsWith("spanish") }
     }
 
@@ -64,6 +67,15 @@ object SubtitleOrder {
         isSpanish(lang, label) -> 1
         isEnglish(lang, label) -> 2
         else -> 3
+    }
+
+    /**
+     * The subtitle languages viewers care about that [subs] offers, best first:
+     * "latino", "es" (other Spanish), "en". Same as `subtitleAvailability` on PC.
+     */
+    fun availability(subs: List<ExternalSubtitle>): List<String> {
+        val ranks = subs.mapTo(HashSet()) { langRank(it.lang, it.label) }
+        return listOf("latino", "es", "en").filterIndexed { rank, _ -> rank in ranks }
     }
 
     /** Sorted (stable) by source then language, deduplicated by URL, [PER_SOURCE] per source. */

@@ -87,7 +87,8 @@ export function stremioBaseFromUrl(url: string): string {
  * Installed plugin that only serves live channels (Stremio `tv` / `channel` types).
  * It is listed under "TV en vivo" together with the M3U lists; everything else is "Películas y series".
  */
-export function isLiveTvPlugin(p: Pick<InstalledPlugin, 'types'>): boolean {
+export function isLiveTvPlugin(p: { types?: string[]; hasLive?: boolean; kind?: string }): boolean {
+  if (p.hasLive || p.kind === 'live-web') return true;
   const types = (p.types || []).map((t) => String(t).toLowerCase());
   return types.some((t) => t === 'tv' || t === 'channel') && !types.some((t) => t === 'movie' || t === 'series' || t === 'anime');
 }
@@ -132,6 +133,9 @@ export function seedBuiltinPlugins(current: InstalledPlugin[]): InstalledPlugin[
 }
 
 export const JS_PLUGIN_HOST_MAP: Record<string, string> = {
+  'addonlatam.duckdns.org': 'xuper-plugin/kino-plugin-addon-latam',
+  'bingebang.st': 'syberia1/bingebang',
+  'bingebang.to': 'syberia1/bingebang',
   'framextv.cc': 'baskettv23/Framextv',
   'framextv.xyz': 'syberia1/frametv',
   'gnulahd.nu': 'JuanDEVYT/GnulaHD_plugin',
@@ -147,6 +151,7 @@ export const JS_PLUGIN_HOST_MAP: Record<string, string> = {
   'animeav1.com': 'LifReizei/K-Av1',
   'jkanime.net': 'Susejing/kino-plugin-Jkanime',
   'monoschinos.st': 'syberia1/MonosChinos',
+  'pigamer37.alwaysdata.net': 'xuper-plugin/kino-plugin-animes-es',
   'latanime.org': 'sonny-debug12/latanime-kino',
   'doramasyt.com': 'xuper-plugin/kino-plugin-doramasyt',
   'mundodonghua.com': 'xuper-plugin/kino-plugin-mundodonghua',
@@ -155,20 +160,37 @@ export const JS_PLUGIN_HOST_MAP: Record<string, string> = {
   'tvenvivo.org': 'xuper-plugin/kino-plugin-tvenvivo',
 };
 
+const RETIRED_M3U_URLS = new Set(
+  [
+    'https://dearbulut.github.io/iptv/playlists/category/sports.m3u',
+    'https://m3u.cl/lista/MX.m3u',
+    'https://iptv-org.github.io/iptv/countries/ar.m3u',
+    'https://iptv-org.github.io/iptv/countries/co.m3u',
+    'https://iptv-org.github.io/iptv/countries/mx.m3u',
+    'https://iptv-org.github.io/iptv/languages/spa.m3u',
+    'https://iptv-org.github.io/iptv/categories/kids.m3u',
+    'https://iptv-org.github.io/iptv/categories/news.m3u',
+    'https://iptv-org.github.io/iptv/categories/documentary.m3u',
+    'https://iptv-org.github.io/iptv/categories/sports.m3u',
+    'https://iptv-org.github.io/iptv/categories/movies.m3u',
+    'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_mx.m3u',
+    'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_ar.m3u',
+    'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_es.m3u',
+    'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_es.m3u',
+  ].map((url) => url.toLowerCase()),
+);
+
+export function isRetiredM3uUrl(url: string): boolean {
+  return RETIRED_M3U_URLS.has(url.trim().toLowerCase());
+}
+
 export const PRESET_M3U_LISTS: M3uPlaylist[] = [
+  { id: 'free_sports_world', name: 'Deportes del Mundo', url: 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/sports.m3u', description: 'Fuentes deportivas oficiales: FIFA+, Red Bull TV, Motorsport.tv, Teledeporte, Esport3 y L’Équipe', enabled: true },
+  { id: 'official_news_world', name: 'Noticias Oficiales del Mundo', url: 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/news.m3u', description: 'HLS oficial: DW Español, France 24, BBC, ABC News Live, Al Jazeera, NHK World y Euronews', enabled: true },
+  { id: 'official_channels_world', name: 'Emisoras Oficiales del Mundo', url: 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u', description: 'Canales públicos y legales verificados: noticias, deportes, cultura, educación y meteorología', enabled: true },
+  { id: 'free_tv_curated', name: 'TV Gratis Curada', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8', description: 'Selección HD de canales públicos y FAST: Pluto TV, Plex, Roku, Samsung TV Plus y YouTube', enabled: true },
   { id: 'pluto_mx', name: 'Pluto TV México y Latam', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_mx.m3u', description: '200+ canales gratis en español: cine, series, anime, deportes e infantil', enabled: true },
-  { id: 'plex_mx', name: 'Plex TV en Español', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_mx.m3u', description: '270+ canales gratis 24/7 de películas, series, acción y documentales', enabled: true },
-  { id: 'pluto_ar', name: 'Pluto TV Cono Sur', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_ar.m3u', description: '190+ canales gratis de películas, comedias y series en español', enabled: true },
   { id: 'es_tdt', name: 'TDTChannels España (Oficial)', url: 'https://www.tdtchannels.com/lists/tv.m3u8', description: 'Canales abiertos verificados con guía de programación', enabled: true },
-  { id: 'samsung_es', name: 'Samsung TV Plus', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_es.m3u', description: '180+ canales continuos de cine, series, documentales y música', enabled: true },
-  { id: 'pluto_es', name: 'Pluto TV España', url: 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_es.m3u', description: '150+ canales gratis: cine, series, policiacas e infantil', enabled: true },
-  { id: 'latam_spa', name: 'TV Abierta Hispana', url: 'https://iptv-org.github.io/iptv/languages/spa.m3u', description: 'Canales en español de México, Argentina, Colombia, Chile, Perú y más', enabled: true },
-  { id: 'sports_iptv', name: 'Deportes en Vivo', url: 'https://iptv-org.github.io/iptv/categories/sports.m3u', description: 'Canales deportivos, fútbol y transmisiones en vivo', enabled: true },
-  { id: 'movies_iptv', name: 'Cine y Series 24/7', url: 'https://iptv-org.github.io/iptv/categories/movies.m3u', description: 'Cine clásico, acción y canales continuos de películas', enabled: true },
-  { id: 'kids', name: 'Infantil y Caricaturas', url: 'https://iptv-org.github.io/iptv/categories/kids.m3u', description: 'Canales de dibujos animados y programación familiar', enabled: true },
-  { id: 'news', name: 'Noticias 24 Horas', url: 'https://iptv-org.github.io/iptv/categories/news.m3u', description: 'Noticieros en vivo en español e internacionales', enabled: true },
-  { id: 'documentary', name: 'Documentales y Naturaleza', url: 'https://iptv-org.github.io/iptv/categories/documentary.m3u', description: 'Naturaleza, historia, ciencia y exploración', enabled: true },
-  { id: 'mx', name: 'México (Canales Abiertos)', url: 'https://iptv-org.github.io/iptv/countries/mx.m3u', description: 'Canales nacionales y regionales de México', enabled: true },
 ];
 
 export const COMMUNITY_PLUGINS: CommunityPlugin[] = [
@@ -177,7 +199,16 @@ export const COMMUNITY_PLUGINS: CommunityPlugin[] = [
   { id: 'pelispedia', name: 'Pelispedia', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-pelispedia/HEAD/kino-plugin.json', description: 'Películas y series en español latino, castellano y subtitulado sin torrents', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-pelispedia/HEAD/icon.png', recommendedRank: 3 },
   { id: 'framextv_plus', name: 'FrameXTV +', url: 'https://raw.githubusercontent.com/syberia1/frametv/HEAD/kino-plugin.json', description: 'Catálogo completo de FrameXTV en español latino, subtitulado y castellano', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/syberia1/frametv/HEAD/icon.png' },
   { id: 'cinehd_plus', name: 'CineHD Plus', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cinehdplus/HEAD/kino-plugin.json', description: 'Estrenos y series en HD en español latino y castellano', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cinehdplus/HEAD/icon.png' },
-  { id: 'deepflix', name: 'DeepFlix', url: 'https://mg.homelabx.qzz.io/manifest.json', description: 'Películas y series en español latino por enlace directo, sin torrents', category: 'directas', kind: 'stremio' },
+  { id: 'sololatino', name: 'SoloLatino', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/kino-plugin.json', description: 'Películas, series, anime y doramas en latino desde SoloLatino', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/icon.png', recommendedRank: 4 },
+  { id: 'serieskao', name: 'SeriesKao', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/kino-plugin.json', description: 'Series, anime, doramas y películas en español desde SeriesKao', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/icon.png', recommendedRank: 5 },
+  { id: 'pelicuseries', name: 'PelicuSeries', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-addon-latam/HEAD/kino-plugin.json', description: 'Películas y series latinas con estrenos al día y géneros del addon Addon Latam', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-addon-latam/HEAD/icon.png', recommendedRank: 6 },
+  { id: 'fuegocine', name: 'FuegoCine', url: 'https://raw.githubusercontent.com/JuanDEVYT/FuegoCine_plugin/HEAD/kino-plugin.json', description: 'Películas y series en español desde FuegoCine con servidores alternativos', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/JuanDEVYT/FuegoCine_plugin/HEAD/icon.png' },
+  { id: 'pelispanda', name: 'Pelispanda', url: 'https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/kino-plugin.json', description: 'Películas, series y anime HD de Pelispanda en latino y castellano', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/icon.png' },
+  { id: 'pelispro', name: 'PelisPro', url: 'https://raw.githubusercontent.com/baskettv23/Pelispro/HEAD/kino-plugin.json', description: 'Películas y series HD de PelisPro en latino y castellano', category: 'directas', kind: 'kino-js' },
+  { id: 'bingebang', name: 'BingeBang', url: 'https://raw.githubusercontent.com/syberia1/bingebang/HEAD/kino-plugin.json', description: 'Películas y series de BingeBang con reproducción por navegador integrado', category: 'directas', kind: 'kino-js' },
+  { id: 'animes_es', name: 'AnimES', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/kino-plugin.json', description: 'Anime en español latino y subtitulado desde AnimES', category: 'directas', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png' },
+  { id: 'area_documental', name: 'Área Documental', url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/kino-plugin.json', description: 'Más de 2.000 documentales en español con capítulos y subtítulos', category: 'documentales', kind: 'kino-js', logo: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/icon.png' },
+  { id: 'deepflix', name: 'DeepFlix', url: 'https://mg.homelabx.qzz.io/manifest.json', description: 'Fuente latina; actualmente no devuelve enlaces verificados', category: 'directas', kind: 'stremio' },
   { id: 'cncverse', name: 'CNCVerse', url: 'https://cncverse.dpdns.org/manifest.json', description: 'Catálogos y fuentes de películas y series por enlace directo HTTP', category: 'directas', kind: 'stremio', logo: 'https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png' },
   { id: 'torrentsdb', name: 'TorrentsDB', url: 'https://torrentsdb.com/manifest.json', description: 'Fuentes torrent sin debrid, con proveedores y estrenos en varios idiomas', category: 'torrents', kind: 'stremio', logo: 'https://torrentsdb.com/icon.svg' },
   { id: 'peerflix_es', name: 'Peerflix ES', url: 'https://addon.peerflix.mov/language=es,en/manifest.json', description: 'Películas y series con audio en español latino y castellano primero', category: 'torrents', kind: 'stremio', logo: 'https://peerflix.mov/static/logo.png' },
@@ -190,18 +221,12 @@ export const COMMUNITY_PLUGINS: CommunityPlugin[] = [
     name: m.name,
     url: m.url,
     description: m.description,
-    category: ['pluto_mx', 'plex_mx', 'pluto_ar', 'samsung_es', 'pluto_es'].includes(m.id)
+    category: ['pluto_mx', 'free_tv_curated', 'official_channels_world'].includes(m.id)
       ? 'gratis'
-      : m.id === 'sports_iptv'
+      : m.id === 'free_sports_world'
       ? 'deportes'
-      : m.id === 'movies_iptv'
-      ? 'cine'
-      : m.id === 'kids'
-      ? 'infantil'
-      : m.id === 'news'
+      : m.id === 'official_news_world'
       ? 'noticias'
-      : m.id === 'documentary'
-      ? 'documentales'
       : 'paises',
     kind: 'm3u',
   })),

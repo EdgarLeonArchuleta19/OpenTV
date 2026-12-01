@@ -182,6 +182,7 @@ fun SettingsScreen(
     onRemovePlugin: (String) -> Unit = {},
     onSetAllowLan: (String, Boolean) -> Unit = { _, _ -> },
     onAddM3u: (M3uPlaylist) -> Unit = {},
+    onSetM3uEnabled: ((String, Boolean) -> Unit)? = null,
     onRemoveM3u: (String) -> Unit = {},
     onUpdateSourcePrefs: ((SourcePrefs) -> SourcePrefs) -> Unit = {},
     onSetPluginDisabled: ((String, Boolean) -> Unit)? = null,
@@ -203,7 +204,7 @@ fun SettingsScreen(
             add(SettingsSection("profile", "Mi cuenta", Icons.Rounded.Person))
             add(SettingsSection("history", "Mi lista", Icons.Rounded.Bookmark))
             add(SettingsSection("playback", "Ajustes", Icons.Rounded.Tune))
-            add(SettingsSection(SETTINGS_SECTION_PLUGINS, "Plugins", Icons.Rounded.Extension))
+            add(SettingsSection(SETTINGS_SECTION_PLUGINS, "Fuentes", Icons.Rounded.Extension))
             if (!ui.isTv) {
                 add(SettingsSection("downloads", "Descargas", Icons.Rounded.Download))
                 add(SettingsSection("parent", "Bloqueo", Icons.Rounded.Lock))
@@ -352,6 +353,7 @@ fun SettingsScreen(
                 onRemovePlugin = onRemovePlugin,
                 onSetAllowLan = onSetAllowLan,
                 onAddM3u = onAddM3u,
+                onSetM3uEnabled = onSetM3uEnabled,
                 onRemoveM3u = onRemoveM3u,
                 onUpdateSourcePrefs = onUpdateSourcePrefs,
                 onShowToast = onShowToast,
@@ -894,21 +896,33 @@ private fun SettingsDetailPanel(
                                     onSelect = { i -> onUpdatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(sizeSp = sizes[i])) } },
                                 )
                             }
-                            val colors = listOf(0xFFFFFFFF, 0xFFFFD34D)
-                            SetRow("Color") {
+                            val presets = com.techpoint.opentv.ui.player.SubtitleLook.PRESETS
+                            SetRow("Estilo") {
                                 SetSeg(
-                                    options = listOf("Blanco", "Amarillo"),
-                                    selected = colors.indexOf(sub.textColorHex),
-                                    onSelect = { i -> onUpdatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(textColorHex = colors[i])) } },
+                                    options = presets.map { it.second },
+                                    selected = presets.indexOfFirst { it.first == com.techpoint.opentv.ui.player.SubtitleLook.presetOf(sub) }.coerceAtLeast(0),
+                                    onSelect = { i -> onUpdatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(preset = presets[i].first)) } },
                                 )
                             }
-                            val alphas = listOf(0.0f, 0.55f, 0.82f)
-                            SetRow("Fondo") {
-                                SetSeg(
-                                    options = listOf("Sin fondo", "Suave", "Oscuro"),
-                                    // Nearest option: older defaults (0.65) are not one of the three values.
-                                    selected = alphas.indices.minByOrNull { kotlin.math.abs(alphas[it] - sub.bgAlpha) } ?: 1,
-                                    onSelect = { i -> onUpdatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(bgAlpha = alphas[i])) } },
+                            // Live sample over a dark frame (the player is always dark).
+                            androidx.compose.foundation.layout.Box(
+                                contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                                modifier = androidx.compose.ui.Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .height(96.dp)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(androidx.compose.ui.graphics.Color(0xFF2A3040), androidx.compose.ui.graphics.Color(0xFF0B0C10)),
+                                        ),
+                                    )
+                                    .padding(bottom = 14.dp),
+                            ) {
+                                com.techpoint.opentv.ui.player.SubtitleText(
+                                    text = "Así se verán los subtítulos",
+                                    style = sub,
+                                    sizeSp = sub.sizeSp.coerceAtMost(22f),
                                 )
                             }
                         }
@@ -967,11 +981,11 @@ private fun SettingsDetailPanel(
 
         "sources" -> LazyColumn(verticalArrangement = gap, contentPadding = pad, modifier = Modifier.fillMaxSize()) {
             // Only reached when the embedded panel is not wired (no StremioClient).
-            item(key = "title") { SetPanelTitle("Plugins") }
+            item(key = "title") { SetPanelTitle("Fuentes") }
             item(key = "open") {
                 SetGroup(null) {
-                    SetRow("Plugins de fuentes compatibles con Stremio y listas de TV", divider = false) {
-                        SetButton("Abrir plugins", onOpenPlugins, primary = true, icon = Icons.Rounded.Extension)
+                    SetRow("Fuentes compatibles con Stremio y listas de TV", divider = false) {
+                        SetButton("Abrir fuentes", onOpenPlugins, primary = true, icon = Icons.Rounded.Extension)
                     }
                 }
             }
@@ -1041,7 +1055,7 @@ private fun SettingsDetailPanel(
                                 } == true
                             } else true
                             val ms = (System.currentTimeMillis() - pStart).coerceAtLeast(1L)
-                            out += "Plugin: ${p.name}" to if (ok) "OK · ${ms} ms" else "Sin respuesta"
+                            out += "Fuente: ${p.name}" to if (ok) "OK · ${ms} ms" else "Sin respuesta"
                         }
                         diagRows = out
                     } finally {
@@ -1055,7 +1069,7 @@ private fun SettingsDetailPanel(
                 item(key = "diag") {
                     SetGroup("Diagnóstico del sistema") {
                         SetRow(
-                            name = "Comprobar núcleo, almacenamiento y velocidad de plugins",
+                            name = "Comprobar núcleo, almacenamiento y velocidad de fuentes",
                             divider = false,
                         ) {
                             SetButton(

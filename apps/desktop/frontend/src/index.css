@@ -182,6 +182,11 @@ body.is-lite *::after {
   animation: ot-kenburns 22s ease-in-out infinite alternate;
 }
 
+/* Hero scrolled out of view: freeze the Ken Burns loop instead of animating off-screen. */
+.ot-kenburns-paused .ot-kenburns {
+  animation-play-state: paused;
+}
+
 /* Smooth fade-up entry (modals, hover cards, screens) */
 @keyframes ot-fade-up {
   from {
@@ -210,10 +215,41 @@ body.is-lite *::after {
   contain-intrinsic-size: auto 340px;
 }
 
-/* Exact horizontal row side fade (`05-filas-busqueda-guia.css`) */
-.ot-row-mask {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+/*
+ * Exact horizontal row side fade (`05-filas-busqueda-guia.css`), painted as two page-coloured
+ * overlays instead of a mask on the scroller (a masked scroller repaints on every scroll frame).
+ */
+.ot-row-fade {
+  background: linear-gradient(to right, rgb(var(--ot-bg-rgb)) 0, rgba(var(--ot-bg-rgb), 0) 100%);
+}
+
+.ot-row-fade-end {
+  background: linear-gradient(to left, rgb(var(--ot-bg-rgb)) 0, rgba(var(--ot-bg-rgb), 0) 100%);
+}
+
+/*
+ * Card hover shadow: the big blurred shadow is painted once on a pseudo-element and only its
+ * opacity animates (animating `box-shadow` repainted the whole poster every frame).
+ */
+.ot-lift-shadow {
+  position: relative;
+  isolation: isolate;
+}
+
+.ot-lift-shadow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: var(--ot-lift-shadow, 0 22px 50px rgba(0, 0, 0, 0.65));
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.group:hover .ot-lift-shadow::after {
+  opacity: 1;
 }
 
 /* Exact Detail screen design-8 right backdrop fade (`11-fuentes-stremio.css:283`) */
@@ -297,4 +333,70 @@ body.is-lite *::after {
 }
 .ot-range:hover::-webkit-slider-thumb {
   transform: scale(1.2);
+}
+
+/*
+ * App tooltip (components/TooltipLayer.tsx): one shared bubble replacing the native `title`.
+ * Only opacity + transform animate; no backdrop blur.
+ */
+.ot-tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 300;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ot-text) 10%, transparent);
+  background: var(--ot-elev-hi);
+  color: var(--ot-text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.005em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+  transform-origin: 50% 100%;
+  transition:
+    opacity 0.12s ease,
+    transform 0.18s var(--ot-ease);
+  will-change: opacity, transform;
+}
+.ot-tooltip[data-side="bottom"] {
+  transform: translateY(-4px) scale(0.97);
+  transform-origin: 50% 0%;
+}
+.ot-tooltip.is-visible {
+  opacity: 1;
+  transform: none;
+}
+[data-theme="light"] .ot-tooltip,
+.ot-tooltip[data-theme="light"] {
+  box-shadow: 0 8px 22px rgba(17, 17, 20, 0.14);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ot-tooltip,
+  .ot-tooltip[data-side="bottom"] {
+    transform: none;
+    transition: opacity 0.08s linear;
+  }
+}
+
+/* Player seek bubble ("+10 s"): quick pop, then it is removed by the player. */
+@keyframes ot-seek-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ot-seek-pop {
+  animation: ot-seek-pop 0.16s var(--ot-ease) both;
 }

@@ -44,6 +44,7 @@ import { clearLocalizeCache } from '../services/localize';
 import { OpenTvLogo, PosterCard } from '../components/CommonComponents';
 import { ProfileAvatar } from '../components/Avatars';
 import { PluginsScreen } from './PluginsScreen';
+import { SUBTITLE_PRESETS, SUBTITLE_SIZES, subtitlePresetOf, subtitleSizeIndex, subtitleTextStyle } from '../services/subtitleStyle';
 
 export type SettingsSectionId =
   | 'account'
@@ -83,6 +84,7 @@ interface SettingsScreenProps {
   onRemovePlugin: (url: string) => void;
   onSetAllowLan: (url: string, allow: boolean) => void;
   onAddM3u: (pl: M3uPlaylist) => void;
+  onToggleM3uEnabled: (url: string) => void;
   onRemoveM3u: (url: string) => void;
   onUpdateSourcePrefs: (fn: (cur: SourcePrefs) => SourcePrefs) => void;
   onUpdateAppearance: (fn: (cur: AppearancePrefs) => AppearancePrefs) => void;
@@ -97,7 +99,7 @@ const SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: React.ReactN
   { id: 'account', label: 'Mi cuenta', icon: <User className="h-5 w-5" /> },
   { id: 'mylist', label: 'Mi lista', icon: <Bookmark className="h-5 w-5" /> },
   { id: 'prefs', label: 'Ajustes', icon: <Sliders className="h-5 w-5" /> },
-  { id: 'plugins', label: 'Plugins', icon: <Puzzle className="h-5 w-5" /> },
+  { id: 'plugins', label: 'Fuentes', icon: <Puzzle className="h-5 w-5" /> },
   { id: 'downloads', label: 'Descargas', icon: <Download className="h-5 w-5" /> },
   { id: 'help', label: 'Ayuda', icon: <HelpCircle className="h-5 w-5" /> },
   { id: 'about', label: 'Acerca de', icon: <Info className="h-5 w-5" /> },
@@ -157,6 +159,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onRemovePlugin,
   onSetAllowLan,
   onAddM3u,
+  onToggleM3uEnabled,
   onRemoveM3u,
   onUpdateSourcePrefs,
   onUpdateAppearance,
@@ -243,13 +246,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             const resp = await fetch(targetUrl, { signal: ctrl.signal });
             const ms = Math.max(1, Math.round(performance.now() - start));
             return {
-              label: `Plugin: ${p.name}`,
+              label: `Fuente: ${p.name}`,
               value: resp.ok ? `OK · ${ms} ms` : `HTTP ${resp.status} · ${ms} ms`,
               ok: resp.ok,
             };
           } catch {
             return {
-              label: `Plugin: ${p.name}`,
+              label: `Fuente: ${p.name}`,
               value: 'Sin respuesta (> 5 s)',
               ok: false,
             };
@@ -686,7 +689,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="space-y-3 rounded-[18px] border border-fg/[0.07] bg-fg/[0.035] p-5">
                 <div className="text-[15.5px] font-semibold text-fg">Copia de seguridad local</div>
                 <p className="text-[13.5px] text-fg/55 light:text-muted">
-                  Tus perfiles, plugins y preferencias se sincronizan automáticamente en{' '}
+                  Tus perfiles, fuentes y preferencias se sincronizan automáticamente en{' '}
                   <code className="rounded bg-fg/[0.07] px-1.5 py-0.5 font-mono text-[12px] text-fg/75">
                     Documentos\OpenTV\backup.json
                   </code>
@@ -990,45 +993,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         }}
                       />
                     </SettingRow>
-                    <SettingRow label="Tamaño">
-                      <Segmented
-                        options={['Pequeño', 'Normal', 'Grande']}
-                        value={playback.subtitleStyle.sizePx <= 18 ? 0 : playback.subtitleStyle.sizePx >= 26 ? 2 : 1}
-                        onChange={(i) => {
-                          const sizes = [18, 22, 28];
-                          onUpdatePlayback((c) => ({ ...c, subtitleStyle: { ...c.subtitleStyle, sizePx: sizes[i] } }));
-                        }}
-                      />
-                    </SettingRow>
                     <SettingRow label="Estilo">
                       <Segmented
-                        options={['Blanco', 'Amarillo', 'Fondo negro']}
-                        value={
-                          playback.subtitleStyle.color === '#fde047'
-                            ? 1
-                            : playback.subtitleStyle.bgAlpha >= 0.85
-                            ? 2
-                            : 0
-                        }
+                        options={SUBTITLE_PRESETS.map((p) => p.label)}
+                        value={SUBTITLE_PRESETS.findIndex((p) => p.id === subtitlePresetOf(playback.subtitleStyle))}
                         onChange={(i) => {
-                          if (i === 0)
-                            onUpdatePlayback((c) => ({
-                              ...c,
-                              subtitleStyle: { ...c.subtitleStyle, color: '#ffffff', bgAlpha: 0.65 },
-                            }));
-                          else if (i === 1)
-                            onUpdatePlayback((c) => ({
-                              ...c,
-                              subtitleStyle: { ...c.subtitleStyle, color: '#fde047', bgAlpha: 0.65 },
-                            }));
-                          else
-                            onUpdatePlayback((c) => ({
-                              ...c,
-                              subtitleStyle: { ...c.subtitleStyle, color: '#ffffff', bgAlpha: 0.92 },
-                            }));
+                          const preset = SUBTITLE_PRESETS[i]?.id ?? 'cine';
+                          onUpdatePlayback((c) => ({ ...c, subtitleStyle: { ...c.subtitleStyle, preset } }));
                         }}
                       />
                     </SettingRow>
+                    <SettingRow label="Tamaño">
+                      <Segmented
+                        options={SUBTITLE_SIZES.map((sz) => sz.label)}
+                        value={subtitleSizeIndex(playback.subtitleStyle.sizePx)}
+                        onChange={(i) => {
+                          const px = SUBTITLE_SIZES[i]?.px ?? 22;
+                          onUpdatePlayback((c) => ({ ...c, subtitleStyle: { ...c.subtitleStyle, sizePx: px } }));
+                        }}
+                      />
+                    </SettingRow>
+                    {/* Live sample over a cinema-like frame (the player is always dark). */}
+                    <div
+                      data-theme="dark"
+                      className="relative mt-1 flex aspect-[21/7] w-full items-end justify-center overflow-hidden rounded-xl bg-[radial-gradient(120%_90%_at_30%_20%,#4a5568_0%,#1f2430_45%,#0b0c10_100%)] pb-[6%]"
+                    >
+                      <span className="absolute top-3 left-4 text-[11px] font-semibold tracking-[0.12em] text-white/40 uppercase">
+                        Vista previa
+                      </span>
+                      <span className="max-w-[86%] text-center" style={subtitleTextStyle(playback.subtitleStyle, true)}>
+                        {'Así se verán los subtítulos\nmientras ves tus series y películas.'}
+                      </span>
+                    </div>
                   </SettingGroup>
                 </div>
               )}
@@ -1038,7 +1034,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* ======================== PLUGINS ======================== */}
           {section === 'plugins' && (
             <div className="space-y-6">
-              <h1 className="font-display text-[34px] font-semibold tracking-[-0.02em] text-fg">Plugins</h1>
+              <h1 className="font-display text-[34px] font-semibold tracking-[-0.02em] text-fg">Fuentes</h1>
               <PluginsScreen
                 embedded
                 plugins={plugins}
@@ -1049,6 +1045,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 onRemovePlugin={onRemovePlugin}
                 onSetAllowLan={onSetAllowLan}
                 onAddM3u={onAddM3u}
+                onToggleM3uEnabled={onToggleM3uEnabled}
                 onRemoveM3u={onRemoveM3u}
                 onUpdateSourcePrefs={onUpdateSourcePrefs}
                 onToast={onToast}
@@ -1217,7 +1214,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <div className="space-y-5">
                   <div className="rounded-[18px] border border-fg/[0.08] bg-fg/[0.03] px-5 py-4 text-[13.5px] text-fg/65">
                     Reproduce tus propios videos (<span className="text-fg/85">MKV, MP4, AVI, MOV, WEBM, TS</span>)
-                    sin plugins. También puedes <strong className="text-fg">arrastrar cualquier video</strong> sobre
+                    sin fuentes. También puedes <strong className="text-fg">arrastrar cualquier video</strong> sobre
                     la ventana de OpenTV; los subtítulos{' '}
                     <code className="rounded bg-fg/10 px-1.5 py-0.5 text-[12px]">.srt</code> o{' '}
                     <code className="rounded bg-fg/10 px-1.5 py-0.5 text-[12px]">.vtt</code> en la misma carpeta se
@@ -1321,7 +1318,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <div className="text-[18px] font-semibold text-fg">Diagnóstico del sistema</div>
                     <p className="mt-1 text-[14px] text-fg/60">
                       Comprueba el estado del núcleo Rust, el motor FFmpeg, el espacio libre y la velocidad de respuesta
-                      de tus plugins activos.
+                      de tus fuentes activas.
                     </p>
                   </div>
                   <button

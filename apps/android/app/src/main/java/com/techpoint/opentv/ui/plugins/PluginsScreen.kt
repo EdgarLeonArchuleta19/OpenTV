@@ -97,6 +97,7 @@ fun PluginsScreen(
     onRemovePlugin: (String) -> Unit,
     onSetAllowLan: (String, Boolean) -> Unit,
     onAddM3u: (M3uPlaylist) -> Unit,
+    onSetM3uEnabled: ((String, Boolean) -> Unit)? = null,
     onRemoveM3u: (String) -> Unit,
     onUpdateSourcePrefs: ((SourcePrefs) -> SourcePrefs) -> Unit,
     onShowToast: (String) -> Unit,
@@ -125,6 +126,7 @@ fun PluginsScreen(
             onRemovePlugin = onRemovePlugin,
             onSetAllowLan = onSetAllowLan,
             onAddM3u = onAddM3u,
+            onSetM3uEnabled = onSetM3uEnabled,
             onRemoveM3u = onRemoveM3u,
             onUpdateSourcePrefs = onUpdateSourcePrefs,
             onShowToast = onShowToast,
@@ -207,6 +209,7 @@ fun PluginsPanel(
     onRemovePlugin: (String) -> Unit,
     onSetAllowLan: (String, Boolean) -> Unit,
     onAddM3u: (M3uPlaylist) -> Unit,
+    onSetM3uEnabled: ((String, Boolean) -> Unit)? = null,
     onRemoveM3u: (String) -> Unit,
     onUpdateSourcePrefs: ((SourcePrefs) -> SourcePrefs) -> Unit,
     onShowToast: (String) -> Unit,
@@ -247,7 +250,7 @@ fun PluginsPanel(
         val input = raw.trim()
         if (input.isBlank()) return
         busyUrl = input
-        onShowToast("Agregando ${customName.ifBlank { "plugin" }}…")
+        onShowToast("Agregando ${customName.ifBlank { "fuente" }}…")
         scope.launch {
             try {
                 var clean = input
@@ -305,8 +308,8 @@ fun PluginsPanel(
                                 val sub = stremio.inspectPlugin(ad.url)
                                 sub.onSuccess { sr -> if (sr is PluginInspectResult.Plugin) { onInstallPlugin(sr.plugin); added++ } }
                             }
-                            if (added == 0) throw IllegalStateException("No se pudo instalar ningún plugin de la colección")
-                            onShowToast("Colección “${r.name}”: $added plugins agregados")
+                            if (added == 0) throw IllegalStateException("No se pudo instalar ninguna fuente de la colección")
+                            onShowToast("Colección “${r.name}”: $added fuentes agregadas")
                             handled = true
                         }
                     }
@@ -326,11 +329,11 @@ fun PluginsPanel(
                             handled = true
                         }
                     }
-                    if (!handled) throw (err as? Exception ?: IllegalStateException(err.message ?: "No se pudo agregar el plugin"))
+                    if (!handled) throw (err as? Exception ?: IllegalStateException(err.message ?: "No se pudo agregar la fuente"))
                 }
                 if (!handled) { /* already thrown */ }
             } catch (err: Exception) {
-                onShowToast(err.message ?: "No se pudo agregar el plugin")
+                onShowToast(err.message ?: "No se pudo agregar la fuente")
             } finally {
                 busyUrl = ""
             }
@@ -345,7 +348,7 @@ fun PluginsPanel(
             if (normalized.startsWith("https://", ignoreCase = true)) {
                 pendingConfirmUrl = normalized
             } else {
-                onShowToast("Solo se permiten enlaces HTTPS para instalar plugins")
+                onShowToast("Solo se permiten enlaces HTTPS para instalar fuentes")
             }
             onConsumePendingInstall()
         }
@@ -395,7 +398,7 @@ fun PluginsPanel(
                         CommunityGroup(
                             id = "recomendados",
                             title = if (ui.isTv) "Recomendados para tu TV" else "Recomendados para tu celular",
-                            sub = "Los mejores plugins seleccionados para este aparato",
+                            sub = "Las mejores fuentes seleccionadas para este aparato",
                             subs = listOf(CommunitySub("recomendados", "", rec)),
                         ),
                     )
@@ -480,7 +483,7 @@ fun PluginsPanel(
         contentPadding = contentPadding,
         modifier = modifier.fillMaxSize(),
     ) {
-        fullItem("title") { SetPanelTitle("Plugins") }
+        fullItem("title") { SetPanelTitle("Fuentes") }
         fullItem("bar") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -495,7 +498,7 @@ fun PluginsPanel(
                 )
                 Spacer(Modifier.weight(1f))
                 SetButton(
-                    text = "Agregar plugin",
+                    text = "Agregar fuente",
                     onClick = { installDialogOpen = true },
                     primary = true,
                     icon = Icons.Rounded.Add,
@@ -510,20 +513,20 @@ fun PluginsPanel(
             // "Mis plugins", split into "Películas y series" / "TV en vivo".
             fullItem("h_user") {
                 SectionHead(
-                    title = "Mis plugins",
-                    warn = if (!hasSourcePlugin) "Sin plugin de fuentes no se puede reproducir" else null,
+                    title = "Mis fuentes",
+                    warn = if (!hasSourcePlugin) "Sin fuentes de video no se puede reproducir" else null,
                 )
             }
             fullItem("h_user_vod") { SubHead("Películas y series") }
             if (userVod.isEmpty()) {
-                fullItem("e_user_vod") { EmptyText("Sin plugins de películas y series.") }
+                fullItem("e_user_vod") { EmptyText("Sin fuentes de películas y series.") }
             }
             items(userVod, key = { "u_" + it.url }) { p ->
                 InstalledCard(p, onClick = { configPluginUrl = p.url })
             }
             fullItem("h_user_live") { SubHead("TV en vivo") }
             if (userLive.isEmpty() && lists.isEmpty()) {
-                fullItem("e_user_live") { EmptyText("Sin listas ni plugins de TV en vivo.") }
+                fullItem("e_user_live") { EmptyText("Sin listas ni fuentes de TV en vivo.") }
             }
             items(userLive, key = { "ul_" + it.url }) { p ->
                 InstalledCard(p, onClick = { configPluginUrl = p.url })
@@ -554,7 +557,7 @@ fun PluginsPanel(
                     SetTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "Buscar plugins",
+                        placeholder = "Buscar fuentes",
                         modifier = Modifier.widthIn(max = 360.dp),
                         leading = {
                             Icon(Icons.Rounded.Search, null, tint = SetColors.Text50, modifier = Modifier.size(13.dp))
@@ -573,14 +576,14 @@ fun PluginsPanel(
                 fullItem("count") {
                     val n = filtered.size
                     Text(
-                        text = if (n == 0) "" else if (n == 1) "1 plugin" else "$n plugins",
+                        text = if (n == 0) "" else if (n == 1) "1 fuente" else "$n fuentes",
                         color = SetColors.Text42,
                         fontSize = tsp(9f),
                     )
                 }
             }
             if (groups.isEmpty()) {
-                fullItem("none") { EmptyText("No hay plugins con esa búsqueda.") }
+                fullItem("none") { EmptyText("No hay fuentes con esa búsqueda.") }
             }
             groups.forEach { g ->
                 fullItem("cs_" + g.id) { SectionHead(g.title, g.sub) }
@@ -606,8 +609,8 @@ fun PluginsPanel(
 
     pendingConfirmUrl?.let { url ->
         PlModal(
-            title = "Instalar plugin",
-            subtitle = "Un enlace externo quiere agregar este plugin:",
+            title = "Instalar fuente",
+            subtitle = "Un enlace externo quiere agregar esta fuente:",
             onDismiss = { pendingConfirmUrl = null },
             footer = {
                 SetButton("Cancelar", onClick = { pendingConfirmUrl = null })
@@ -652,6 +655,13 @@ fun PluginsPanel(
         } else {
             M3uConfigModal(
                 playlist = playlist,
+                onToggleEnabled = onSetM3uEnabled?.let { setter ->
+                    {
+                        val next = !playlist.enabled
+                        setter(playlist.url, next)
+                        onShowToast(if (next) "“${playlist.name}” activada" else "“${playlist.name}” desactivada")
+                    }
+                },
                 onRemove = {
                     onRemoveM3u(playlist.url)
                     onShowToast("Se eliminó ${playlist.name}")
@@ -701,7 +711,8 @@ private fun EmptyText(text: String) {
 private fun offersOf(p: InstalledPlugin): String {
     val parts = buildList {
         if (p.hasCatalog) add("Catálogo")
-        if (p.hasStream || p.kind == "kino-js") add("Fuentes")
+        if (p.hasLive || p.kind == "live-web") add("TV en vivo")
+        if (p.hasStream || (p.kind == "kino-js" && !p.hasLive)) add("Fuentes")
         if (p.hasSubtitles) add("Subtítulos")
     }
     return parts.joinToString(", ")
@@ -711,12 +722,13 @@ private fun pluginDescription(p: InstalledPlugin): String {
     if (p.description.isNotBlank()) return p.description
     val parts = buildList {
         if (p.hasCatalog) add("filas de títulos")
-        if (p.hasStream || p.kind == "kino-js") add("fuentes para reproducir")
+        if (p.hasLive || p.kind == "live-web") add("transmisiones en vivo")
+        if (p.hasStream || (p.kind == "kino-js" && !p.hasLive)) add("fuentes para reproducir")
         if (p.hasSubtitles) add("subtítulos")
     }
-    if (parts.isEmpty()) return "Plugin compatible con Stremio."
+    if (parts.isEmpty()) return "Fuente compatible con Stremio."
     val text = if (parts.size > 1) parts.dropLast(1).joinToString(", ") + " y " + parts.last() else parts.first()
-    return "Da $text a películas y series."
+    return if (p.hasLive && !p.hasCatalog && !p.hasStream) "Da $text en TV en vivo." else "Da $text a películas y series."
 }
 
 private fun pluginMeta(p: InstalledPlugin): String {
@@ -874,7 +886,7 @@ private fun PowerBadge(on: Boolean, accentBg: Color, accentFg: Color) {
     ) {
         Icon(
             if (on) Icons.Rounded.PowerSettingsNew else Icons.Rounded.PowerOff,
-            contentDescription = if (on) "Desactivar plugin" else "Activar plugin",
+            contentDescription = if (on) "Desactivar fuente" else "Activar fuente",
             tint = if (on) accentFg else SetColors.Text42,
             modifier = Modifier.size(12.dp),
         )

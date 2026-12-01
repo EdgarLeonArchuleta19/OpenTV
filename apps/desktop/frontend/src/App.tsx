@@ -1,6 +1,19 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { setLiteMode } from './services/liteMode';
-import type { DownloadItem, Episode, ExternalSubtitle, HomeTabId, MediaItem, StreamSource, UpdateStatus, WatchProgress } from './types/models';
+import { nextEpisodeAfter } from './services/episodeFlow';
+import { scheduleJsPluginWarmup } from './services/jsPluginWarmup';
+import type {
+  DownloadItem,
+  Episode,
+  ExternalSubtitle,
+  HomeTabId,
+  LiveChannel,
+  MediaItem,
+  StreamSource,
+  UpdateStatus,
+  WatchProgress,
+} from './types/models';
+import { useShallow } from 'zustand/react/shallow';
 import { desktopApi, getAppVersion } from './services/tauri';
 import { isMandatoryUpdate } from './services/version';
 import { routeGlobalToast } from './services/playerNotice';
@@ -9,6 +22,7 @@ import { useAppStore } from './store/useAppStore';
 import { ForceUpdateGate } from './components/ForceUpdateGate';
 import { TitleBar } from './components/TitleBar';
 import { TopNavBar } from './components/TopNavBar';
+import { TooltipLayer } from './components/TooltipLayer';
 import { HomeScreen } from './screens/HomeScreen';
 import type { PlayerSession } from './screens/PlayerScreen';
 import type { SettingsSectionId } from './screens/SettingsScreen';
@@ -42,14 +56,61 @@ const SECTION_LABELS: Record<HomeTabId, string> = {
   anime: 'Anime',
 };
 
-export const App: React.FC = () => {
-  const store = useAppStore();
-  const profile = store.activeProfile();
-  const bucket = store.activeBucket();
-  const hasSourcePlugins = store.hasSourcePlugins();
-  setLiteMode(store.appearance.liteMode);
+const NO_ITEMS: MediaItem[] = [];
+const NO_PROGRESS: WatchProgress[] = [];
+const NO_STRINGS: string[] = [];
+const NO_CHANNELS: LiveChannel[] = [];
+function listOr<T>(v: T[] | undefined, fallback: T[]): T[] {
+  return Array.isArray(v) ? v : fallback;
+}
 
+export const App: React.FC = () => {
   const [screen, setScreen] = useState<ScreenId>('home');
+
+  // Subscribe only to the slices App renders from (a bare `useAppStore()` re-rendered the whole
+  // tree on every store write). Actions are stable and read straight from the store.
+  const data = useAppStore(
+    useShallow((s) => ({
+      profiles: s.profiles,
+      activeProfileId: s.activeProfileId,
+      plugins: s.plugins,
+      m3uPlaylists: s.m3uPlaylists,
+      sourcePrefs: s.sourcePrefs,
+      appearance: s.appearance,
+      playback: s.playback,
+      parentalPin: s.parentalPin,
+      parentalLocked: s.parentalLocked,
+      localFolders: s.localFolders,
+    })),
+  );
+  // While the player is open nothing App renders shows watch progress, so its periodic saves
+  // (every few seconds) are ignored until the player closes instead of re-rendering everything.
+  const frozenProgressRef = useRef<WatchProgress[] | null>(null);
+  const bucket = useAppStore(
+    useShallow((s) => {
+      const b = s.profileData[s.activeProfileId];
+      const live = listOr(b?.watchProgress, NO_PROGRESS);
+      return {
+        myList: listOr(b?.myList, NO_ITEMS),
+        favorites: listOr(b?.favorites, NO_ITEMS),
+        watchProgress: screen === 'player' && frozenProgressRef.current ? frozenProgressRef.current : live,
+        recentSearches: listOr(b?.recentSearches, NO_STRINGS),
+        favoriteChannelUrls: listOr(b?.favoriteChannelUrls, NO_STRINGS),
+        recentChannels: listOr(b?.recentChannels, NO_CHANNELS),
+      };
+    }),
+  );
+  frozenProgressRef.current = bucket.watchProgress;
+  const store = { ...useAppStore.getState(), ...data };
+  const profile = data.profiles.find((p) => p.id === data.activeProfileId) || data.profiles[0];
+  const hasSourcePlugins = useMemo(
+    () => data.plugins.some((p) => !p.disabled && (p.hasStream || p.kind === 'kino-js')),
+    [data.plugins],
+  );
+  setLiteMode(data.appearance.liteMode);
+  // Pre-load enabled JS plugin sandboxes at idle so the first search skips their cold start.
+  useEffect(() => scheduleJsPluginWarmup(data.plugins), [data.plugins]);
+
   const [activeTab, setActiveTab] = useState<HomeTabId>(profile.kids ? 'kids' : 'home');
   const [detailStack, setDetailStack] = useState<MediaItem[]>([]);
   /**
@@ -107,6 +168,7 @@ export const App: React.FC = () => {
     (positionMs: number, durationMs: number) => {
       if (!playerSession || playerSession.item.id.startsWith('local:')) return;
       const { item, episode } = playerSession;
+      const next = episode ? nextEpisodeAfter(playerSession.allEpisodes, episode) : null;
       useAppStore.getState().saveWatchProgress({
         itemId: item.id,
         type: item.type,
@@ -118,6 +180,7 @@ export const App: React.FC = () => {
         episodeTitle: episode?.title || '',
         positionMs,
         durationMs,
+        ...(next ? { nextSeason: next.season, nextEpisode: next.number, nextEpisodeTitle: next.title || '' } : {}),
       });
     },
     [playerSession],
@@ -371,7 +434,7 @@ export const App: React.FC = () => {
       ranked: StreamSource[],
       fromStart = false,
     ) => {
-      const saved = bucket.watchProgress.find(
+      const saved = useAppStore.getState().activeBucket().watchProgress.find(
         (w) => w.itemId === item.id && (!episode || (w.season === episode.season && w.episode === episode.number)),
       );
       const startPositionMs =
@@ -381,13 +444,13 @@ export const App: React.FC = () => {
       setPlayerSession({ item, episode, allEpisodes, chosen, ranked, startPositionMs });
       go('player');
     },
-    [bucket.watchProgress],
+    [go],
   );
 
   const handleHeroPlay = useCallback(
     (item: MediaItem) => {
       if (!hasSourcePlugins) {
-        showToast('Para reproducir, agrega un plugin de fuentes en Plugins.');
+        showToast('Para reproducir, agrega una fuente en Fuentes.');
         setSettingsSection('plugins');
         go('settings');
         return;
@@ -425,6 +488,11 @@ export const App: React.FC = () => {
     [openDetail],
   );
 
+  const openPluginSettings = useCallback(() => {
+    setSettingsSection('plugins');
+    go('settings');
+  }, [go]);
+
   const handleRemoveContinue = useCallback((id: string) => useAppStore.getState().removeWatchProgress(id), []);
   const handleToggleMyList = useCallback(
     (it: MediaItem) => {
@@ -439,7 +507,7 @@ export const App: React.FC = () => {
     if (screen === 'detail') return detailStack[detailStack.length - 1]?.title || 'Ficha';
     if (screen === 'player') return playerSession?.item.title || 'Reproductor';
     if (screen === 'search') return 'Buscar';
-    if (screen === 'plugins') return 'Plugins';
+    if (screen === 'plugins') return 'Fuentes';
     if (screen === 'settings') return 'Ajustes';
     return 'Perfiles';
   }, [activeTab, detailStack, playerSession?.item.title, screen]);
@@ -449,6 +517,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-page text-fg">
+      <TooltipLayer />
       {/* Over the (always dark) player the title bar stays dark too, so a light theme never frames it in white. */}
       <div data-theme={screen === 'player' ? 'dark' : undefined} className="contents">
         <TitleBar
@@ -495,6 +564,7 @@ export const App: React.FC = () => {
               tab={activeTab}
               plugins={store.plugins}
               continueWatching={bucket.watchProgress}
+              myList={bucket.myList}
               myListIds={myListIds}
               compact={store.appearance.uiDensity === 'compact'}
               liteMode={store.appearance.liteMode}
@@ -503,6 +573,12 @@ export const App: React.FC = () => {
               onResumeEntry={handleResumeEntry}
               onRemoveContinue={handleRemoveContinue}
               onOpenDetail={openDetail}
+              onOpenEpisode={(item, season, episode) => {
+                openDetail(item);
+                if (season > 0) {
+                  setDetailResume((cur) => ({ ...cur, [item.id]: { season, episode } }));
+                }
+              }}
               onToggleMyList={handleToggleMyList}
             />
           )}
@@ -511,16 +587,14 @@ export const App: React.FC = () => {
           {screen === 'home' && activeTab === 'live' && (
             <LiveTvScreen
               playlists={store.m3uPlaylists}
+              plugins={store.plugins}
               favoriteUrls={bucket.favoriteChannelUrls}
               recentChannels={bucket.recentChannels}
               isFullscreen={isFullscreen}
               onToggleFullscreen={toggleFullscreen}
-              onToggleFavorite={(url) => store.toggleFavoriteChannel(url)}
-              onRecordRecent={(ch) => store.recordRecentChannel(ch)}
-              onOpenPlugins={() => {
-                setSettingsSection('plugins');
-                go('settings');
-              }}
+              onToggleFavorite={store.toggleFavoriteChannel}
+              onRecordRecent={store.recordRecentChannel}
+              onOpenPlugins={openPluginSettings}
               onToast={showToast}
             />
           )}
@@ -531,7 +605,6 @@ export const App: React.FC = () => {
               plugins={store.plugins}
               hasSourcePlugins={hasSourcePlugins}
               sourcePrefs={store.sourcePrefs}
-              playbackPrefs={store.playback}
               inMyList={myListIds.has(currentDetail.id)}
               isFavorite={favoriteIds.has(currentDetail.id)}
               watchProgress={bucket.watchProgress}
@@ -545,7 +618,6 @@ export const App: React.FC = () => {
                 const added = store.toggleFavorite(it);
                 showToast(added ? 'Se añadió a favoritos' : 'Se quitó de favoritos');
               }}
-              onUpdatePlayback={store.updatePlayback}
               onOpenPlugins={() => {
                 setSettingsSection('plugins');
                 go('settings');
@@ -570,6 +642,9 @@ export const App: React.FC = () => {
               onSaveProgress={handleSaveProgress}
               onUpdateSubtitleStyle={(fn) =>
                 store.updatePlayback((p) => ({ ...p, subtitleStyle: fn(p.subtitleStyle) }))
+              }
+              onToggleNightMode={() =>
+                store.updatePlayback((p) => ({ ...p, nightMode: !p.nightMode }))
               }
               onSwitchSession={(next) => setPlayerSession(next)}
               onExit={() => {
@@ -605,6 +680,7 @@ export const App: React.FC = () => {
               onRemovePlugin={store.removePlugin}
               onSetAllowLan={store.setPluginAllowLan}
               onAddM3u={store.addM3uPlaylist}
+              onToggleM3uEnabled={store.toggleM3uPlaylist}
               onRemoveM3u={store.removeM3uPlaylist}
               onUpdateSourcePrefs={store.updateSourcePrefs}
               onBack={() => goBack()}
@@ -668,6 +744,7 @@ export const App: React.FC = () => {
               onRemovePlugin={store.removePlugin}
               onSetAllowLan={store.setPluginAllowLan}
               onAddM3u={store.addM3uPlaylist}
+              onToggleM3uEnabled={store.toggleM3uPlaylist}
               onRemoveM3u={store.removeM3uPlaylist}
               onUpdateSourcePrefs={store.updateSourcePrefs}
               onUpdateAppearance={store.updateAppearance}
@@ -701,7 +778,7 @@ export const App: React.FC = () => {
           </Suspense>
 
           {toast && !updateLocked && (
-            <div className="ot-fade-up pointer-events-none fixed bottom-7 left-1/2 z-[120] -translate-x-1/2 rounded-full border border-white/15 bg-[#1a1a20]/95 px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-2xl backdrop-blur-md">
+            <div className="ot-fade-up pointer-events-none fixed bottom-7 left-1/2 z-[120] -translate-x-1/2 rounded-full border border-white/15 bg-[#1a1a20]/95 px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-2xl">
               {toast}
             </div>
           )}

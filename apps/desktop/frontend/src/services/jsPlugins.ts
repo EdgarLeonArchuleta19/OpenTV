@@ -1,4 +1,4 @@
-import type { Episode, InstalledPlugin, MediaItem, StreamSource } from '../types/models';
+import type { Episode, InstalledPlugin, MediaItem, PluginLiveChannel, StreamSource } from '../types/models';
 import {
   absorbCookies,
   asRecord,
@@ -15,6 +15,13 @@ import {
 } from './jsPluginMatch';
 import { helperFromConsumes, randomCallId, sha256Hex, tmdbPluginRoute } from './jsPluginSecurity';
 import { recordThroughput } from './deviceProfile';
+import {
+  defaultPluginCodeStore,
+  makePersistedSource,
+  pluginCodeUrl,
+  verifyPersistedSource,
+  type PluginCodeStore,
+} from './jsPluginCodeCache';
 import { desktopApi } from './tauri';
 
 const MAX_PLUGIN_CODE_BYTES = 512 * 1024;
@@ -22,9 +29,13 @@ const MAX_STORAGE_ENTRIES = 400;
 const MAX_STORAGE_VALUE_LEN = 64 * 1024;
 /** Largest plain-data payload a plugin may hand to a helper door. */
 const MAX_DOOR_ARGS_CHARS = 1024 * 1024;
+/** In-memory freshness: older code is still used at once but revalidated in the background. */
 const CODE_TTL_MS = 30 * 60_000;
+/** Most plugins pre-loaded at idle after start (each one is its own sandbox frame). */
+const MAX_WARM_PLUGINS = 8;
 /** Per-call budgets: Kino site plugins spend up to 40–60 s trying servers in `resolve`. */
-const TIMEOUTS = { load: 12_000, search: 16_000, episodes: 25_000, resolve: 65_000, door: 50_000 };
+const TIMEOUTS = { load: 12_000, search: 16_000, episodes: 25_000, resolve: 65_000, door: 50_000, live: 45_000 };
+const MAX_LIVE_CHANNELS = 40;
 const DOOR_RE = /^[A-Za-z0-9]{1,32}$/;
 /** Sandbox keys of helper instances; never collides with an installed plugin id. */
 const DOOR_KEY_PREFIX = 'door\u0000';
@@ -37,6 +48,13 @@ interface PluginContext {
   allowLan: boolean;
   /** Raw repo base the plugin was loaded from. */
   base: string;
+  manifest: Record<string, unknown>;
+}
+
+interface PluginSource {
+  at: number;
+  code: string;
+  codeUrl: string;
   manifest: Record<string, unknown>;
 }
 
@@ -56,6 +74,13 @@ export interface JsPluginFailure {
 export interface JsFetchResult {
   streams: RawStream[];
   failures: JsPluginFailure[];
+}
+
+export interface JsLiveResult {
+  pluginId: string;
+  pluginName: string;
+  channels: PluginLiveChannel[];
+  failure?: JsPluginFailure;
 }
 
 /** One sandboxed iframe as seen by the runner (abstracted so tests can fake it). */
@@ -134,6 +159,35 @@ function toArray(value: unknown, ...objectKeys: string[]): Array<Record<string, 
     }
   }
   return [];
+}
+
+/** Normalizes a `live()` answer into channels the Live TV list can render. */
+export function normalizePluginLiveChannels(value: unknown): PluginLiveChannel[] {
+  const rows = Array.isArray(value)
+    ? value
+    : toArray(value, 'channels', 'items', 'results');
+  const out: PluginLiveChannel[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const url = String(row.url || row.streamUrl || '').trim();
+    const name = String(row.name || row.title || '').trim();
+    if (!url || !name || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    out.push({
+      name: name.slice(0, 120),
+      url,
+      logo: String(row.logo || '').trim(),
+      group: String(row.group || 'En vivo').trim() || 'En vivo',
+      tvgId: String(row.tvgId || '').trim(),
+      tvgName: String(row.tvgName || '').trim(),
+      epgUrl: String(row.epgUrl || '').trim(),
+      userAgent: String(row.userAgent || '').trim(),
+      referrer: String(row.referrer || '').trim(),
+      headers: sanitizeHeaders(row.headers),
+    });
+    if (out.length >= MAX_LIVE_CHANNELS) break;
+  }
+  return out;
 }
 
 /** Manifest `settings[].default` values, so `kino.config.get()` matches Kino. */
@@ -215,7 +269,10 @@ export class IsolatedJsPluginRunner {
   /** key -> callable exports reported by the sandbox at load. */
   private names = new Map<string, string[]>();
   private loading = new Map<string, Promise<void>>();
-  private codeCache = new Map<string, { at: number; code: string; manifest: Record<string, unknown> }>();
+  /** base -> last known source; `at` 0 means "from the persisted cache, not yet revalidated". */
+  private codeCache = new Map<string, PluginSource>();
+  /** base -> in-flight download (cold load or background revalidation), deduplicated. */
+  private sourceInflight = new Map<string, Promise<PluginSource>>();
   private installed: InstalledPlugin[] = [];
   private pluginStorage = new Map<string, string>();
   /** key -> that plugin's own cookie jar (only ever sent to its own frame). */
@@ -223,7 +280,10 @@ export class IsolatedJsPluginRunner {
   /** base domain -> last `Accept-Language` a plugin sent there (see withRequestLanguage). */
   private langByDomain = new Map<string, string>();
 
-  constructor(private readonly createFrame: SandboxFrameFactory = defaultFrameFactory) {}
+  constructor(
+    private readonly createFrame: SandboxFrameFactory = defaultFrameFactory,
+    private readonly codeStore: PluginCodeStore | null = defaultPluginCodeStore(),
+  ) {}
 
   private jarFor(key: string): CookieJar {
     let jar = this.jars.get(key);
@@ -463,9 +523,14 @@ export class IsolatedJsPluginRunner {
     if (!providerKey) {
       const helper = helperFromConsumes(asRecord(asRecord(caller.manifest.consumes)[door]));
       if (!helper) throw new PluginCallError(`Sin proveedor para ${door}`, 'provider_missing');
-      const { manifest, code } = await this.getPluginSource(helper.base, false);
+      let { manifest, code } = await this.getPluginSource(helper.base, false);
       if (helper.sha256 && (await sha256Hex(code)) !== helper.sha256) {
-        this.codeCache.delete(helper.base);
+        // The cached copy may just be stale: check the live one once before refusing.
+        this.forgetSource(helper.base);
+        ({ manifest, code } = await this.downloadSource(helper.base, false, null));
+      }
+      if (helper.sha256 && (await sha256Hex(code)) !== helper.sha256) {
+        this.forgetSource(helper.base);
         throw new PluginCallError(
           `El plugin auxiliar ${helper.repo} no coincide con la versión fijada`,
           'provider_missing',
@@ -504,41 +569,135 @@ export class IsolatedJsPluginRunner {
     });
   }
 
-  /** Downloads (and caches) a plugin's manifest + code through Rust `pluginFetch`. */
+  /**
+   * A plugin's manifest + code (stale-while-revalidate). Memory first, then the persisted
+   * cache (hash-verified); either is returned at once and, when not fresh, re-downloaded
+   * in the background. Only a plugin never seen before waits for the network.
+   */
   private async getPluginSource(
     base: string,
     allowLan: boolean,
   ): Promise<{ code: string; manifest: Record<string, unknown> }> {
     const hit = this.codeCache.get(base);
-    if (hit && Date.now() - hit.at < CODE_TTL_MS) return hit;
-    const fetchText = async (url: string) => {
-      const res = await desktopApi.service<{ ok?: boolean; text?: string; status?: number }>('pluginFetch', {
-        url,
-        method: 'GET',
-        timeoutMs: 10_000,
-        allowLan,
-      });
-      if (!res?.ok || !res.text) {
-        throw new PluginCallError(`No se pudo descargar ${url} (${res?.status || 0})`, 'unavailable');
-      }
-      return res.text;
-    };
-    const manifestText = await fetchText(`${base}/kino-plugin.json`).catch(() => '{}');
-    let manifest: Record<string, unknown> = {};
-    try {
-      manifest = asRecord(JSON.parse(manifestText));
-    } catch {
-      manifest = {};
+    if (hit) {
+      if (Date.now() - hit.at >= CODE_TTL_MS) this.revalidate(base, allowLan, hit);
+      return hit;
     }
-    const entry =
-      typeof manifest.entry === 'string' && /^[A-Za-z0-9_./-]{1,80}\.js$/.test(manifest.entry) && !manifest.entry.includes('..')
-        ? manifest.entry
-        : 'plugin.js';
-    const code = await fetchText(`${base}/${entry}`);
-    if (code.length > MAX_PLUGIN_CODE_BYTES) throw new PluginCallError('El plugin es demasiado grande', 'too_large');
-    const out = { at: Date.now(), code, manifest };
-    this.codeCache.set(base, out);
-    return out;
+    const inflight = this.sourceInflight.get(base);
+    if (inflight) return inflight;
+    const persisted = await this.readPersisted(base);
+    // Another caller may have stored a fresher copy while the cache was being read.
+    const now = this.codeCache.get(base);
+    if (now) return now;
+    if (persisted) {
+      this.codeCache.set(base, persisted);
+      this.revalidate(base, allowLan, persisted);
+      return persisted;
+    }
+    return this.downloadSource(base, allowLan, null);
+  }
+
+  private async readPersisted(base: string): Promise<PluginSource | null> {
+    if (!this.codeStore) return null;
+    try {
+      const rec = await this.codeStore.get(base);
+      if (!rec) return null;
+      if (!(await verifyPersistedSource(rec, base))) {
+        void this.codeStore.remove(base).catch(() => {});
+        return null;
+      }
+      return { at: 0, code: rec.code, codeUrl: rec.codeUrl, manifest: rec.manifest };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Drops a plugin's cached code everywhere (memory + persisted). */
+  private forgetSource(base: string): void {
+    this.codeCache.delete(base);
+    if (this.codeStore) void this.codeStore.remove(base).catch(() => {});
+  }
+
+  /** Background refresh; the next `ensureLoaded` sees new code (if any) and reloads that sandbox. */
+  private revalidate(base: string, allowLan: boolean, known: PluginSource): void {
+    void this.downloadSource(base, allowLan, known).catch(() => {});
+  }
+
+  /**
+   * Downloads manifest + code through Rust `pluginFetch`. When the code URL is known from
+   * the previous load both requests run in parallel; if the fresh manifest names another
+   * entry, that code is fetched instead.
+   */
+  private downloadSource(base: string, allowLan: boolean, known: PluginSource | null): Promise<PluginSource> {
+    const inflight = this.sourceInflight.get(base);
+    if (inflight) return inflight;
+    const job = (async (): Promise<PluginSource> => {
+      const fetchText = async (url: string) => {
+        const res = await desktopApi.service<{ ok?: boolean; text?: string; status?: number }>('pluginFetch', {
+          url,
+          method: 'GET',
+          timeoutMs: 10_000,
+          allowLan,
+        });
+        if (!res?.ok || !res.text) {
+          throw new PluginCallError(`No se pudo descargar ${url} (${res?.status || 0})`, 'unavailable');
+        }
+        return res.text;
+      };
+      const manifestJob = fetchText(`${base}/kino-plugin.json`).then(
+        (text): string | null => text,
+        () => null,
+      );
+      const guessUrl = known?.codeUrl || '';
+      const guessJob = guessUrl
+        ? fetchText(guessUrl).then(
+            (text) => ({ ok: true as const, text }),
+            (error: unknown) => ({ ok: false as const, error }),
+          )
+        : null;
+      const manifestText = await manifestJob;
+      let manifest: Record<string, unknown> = {};
+      if (manifestText === null && known) {
+        // Keep the last good manifest (and its entry) when only the manifest failed.
+        manifest = known.manifest;
+      } else {
+        try {
+          manifest = asRecord(JSON.parse(manifestText || '{}'));
+        } catch {
+          manifest = {};
+        }
+      }
+      const codeUrl = pluginCodeUrl(base, manifest);
+      let code: string;
+      if (guessJob && codeUrl === guessUrl) {
+        const got = await guessJob;
+        if (!got.ok) throw got.error;
+        code = got.text;
+      } else {
+        code = await fetchText(codeUrl);
+      }
+      if (code.length > MAX_PLUGIN_CODE_BYTES) throw new PluginCallError('El plugin es demasiado grande', 'too_large');
+      const out: PluginSource = { at: Date.now(), code, codeUrl, manifest };
+      this.codeCache.set(base, out);
+      const changed =
+        !known ||
+        known.code !== code ||
+        known.codeUrl !== codeUrl ||
+        JSON.stringify(known.manifest) !== JSON.stringify(manifest);
+      const store = this.codeStore;
+      if (store && changed) {
+        void makePersistedSource(base, codeUrl, code, manifest)
+          .then((rec) => store.put(rec))
+          .catch(() => {});
+      }
+      return out;
+    })();
+    this.sourceInflight.set(base, job);
+    const clear = () => {
+      if (this.sourceInflight.get(base) === job) this.sourceInflight.delete(base);
+    };
+    job.then(clear, clear);
+    return job;
   }
 
   private storageFor(key: string): Record<string, string> {
@@ -683,6 +842,39 @@ export class IsolatedJsPluginRunner {
     }));
   }
 
+  /** Calls `live()` on every enabled JS live adapter, in parallel. */
+  async fetchLiveChannels(plugins: InstalledPlugin[]): Promise<JsLiveResult[]> {
+    this.installed = plugins;
+    const livePlugins = plugins.filter(
+      (p) => !p.disabled && p.kind === 'kino-js' && p.hasLive && p.rawRepoBase,
+    );
+    return Promise.all(
+      livePlugins.map(async (plugin) => {
+        try {
+          const names = await this.ensureLoaded(plugin.id, plugin.name, plugin.rawRepoBase!, plugin.allowLan);
+          if (!names.includes('live')) throw new PluginCallError('El plugin no tiene live', 'not_supported');
+          const raw = await this.callPlugin(plugin.id, 'live', [], TIMEOUTS.live);
+          return {
+            pluginId: plugin.id,
+            pluginName: plugin.name,
+            channels: normalizePluginLiveChannels(raw),
+          };
+        } catch (e) {
+          return {
+            pluginId: plugin.id,
+            pluginName: plugin.name,
+            channels: [],
+            failure: {
+              pluginId: plugin.id,
+              pluginName: plugin.name,
+              message: pluginFailureMessage(plugin.name, e),
+            },
+          };
+        }
+      }),
+    );
+  }
+
   /**
    * Queries every enabled JS plugin in parallel. `onPartial` receives each
    * plugin's streams as soon as they arrive (progressive source picker).
@@ -725,6 +917,23 @@ export class IsolatedJsPluginRunner {
     return (await this.fetchStreamsDetailed(item, episode, plugins)).streams;
   }
 
+  /**
+   * Pre-loads enabled JS plugins into their sandboxes (one at a time) so the first search
+   * does not pay the cold start. Failures are ignored; the real query reports them.
+   */
+  async warm(plugins: InstalledPlugin[], isCancelled: () => boolean = () => false): Promise<void> {
+    if (!this.installed.length) this.installed = plugins;
+    const targets = warmablePlugins(plugins).slice(0, MAX_WARM_PLUGINS);
+    for (const p of targets) {
+      if (isCancelled()) return;
+      try {
+        await this.ensureLoaded(p.id, p.name, p.rawRepoBase || '', p.allowLan);
+      } catch {
+        /* reported by the real query */
+      }
+    }
+  }
+
   /** Drops a plugin and its frame (uninstall / disable). */
   unload(key: string): void {
     this.dropSandbox(key);
@@ -737,7 +946,14 @@ export class IsolatedJsPluginRunner {
 
 /** Enabled kino JS plugins that will be queried for streams. */
 export function activeJsPlugins(plugins: InstalledPlugin[]): InstalledPlugin[] {
-  return plugins.filter((p) => !p.disabled && p.kind === 'kino-js' && p.rawRepoBase);
+  return plugins.filter((p) => !p.disabled && p.kind === 'kino-js' && p.rawRepoBase && p.hasStream !== false);
+}
+
+/** Enabled kino JS plugins worth pre-loading (stream sources or live adapters). */
+export function warmablePlugins(plugins: InstalledPlugin[]): InstalledPlugin[] {
+  return plugins.filter(
+    (p) => !p.disabled && p.kind === 'kino-js' && p.rawRepoBase && (p.hasStream !== false || p.hasLive),
+  );
 }
 
 export const jsPluginRunner = new IsolatedJsPluginRunner();

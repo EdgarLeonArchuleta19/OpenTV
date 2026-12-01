@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import com.techpoint.opentv.core.data.CatalogRepository
+import com.techpoint.opentv.core.data.NewEpisodeAlert
+import com.techpoint.opentv.core.data.NewEpisodes
 import com.techpoint.opentv.core.model.CatalogRow
 import com.techpoint.opentv.core.model.HomeTab
 import com.techpoint.opentv.core.model.InstalledPlugin
@@ -47,6 +49,7 @@ fun HomeCatalogContent(
     catalogs: CatalogRepository,
     plugins: List<InstalledPlugin>,
     continueWatching: List<WatchProgress>,
+    myList: List<MediaItem> = emptyList(),
     isInMyList: (String) -> Boolean,
     onScrolledChanged: (Boolean) -> Unit,
     onPlayItem: (MediaItem) -> Unit,
@@ -83,6 +86,26 @@ fun HomeCatalogContent(
         }
     }
 
+    var newAlerts by remember { mutableStateOf<List<NewEpisodeAlert>>(emptyList()) }
+    LaunchedEffect(tab, continueWatching, myList) {
+        if (tab == HomeTab.KIDS || tab == HomeTab.MOVIES) {
+            newAlerts = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(900L)
+        newAlerts = NewEpisodes.load(continueWatching, myList)
+    }
+    val filteredNewAlerts = remember(newAlerts, tab) {
+        newAlerts.filter { a ->
+            when (tab) {
+                HomeTab.ANIME -> a.item.isAnime || a.item.type == "anime"
+                HomeTab.SERIES -> !a.item.isAnime && a.item.type != "anime"
+                HomeTab.HOME -> true
+                else -> false
+            }
+        }
+    }
+
     val filteredContinue = remember(continueWatching, tab) {
         continueWatching.continueWatchingRow().filter { entry ->
             when (tab) {
@@ -93,6 +116,33 @@ fun HomeCatalogContent(
                 else -> false
             }
         }
+    }
+
+    val continueItems = remember(filteredContinue, filteredNewAlerts) {
+        val seen = HashSet<String>()
+        val out = ArrayList<Pair<WatchProgress, NewEpisodeAlert?>>()
+        for (a in filteredNewAlerts) {
+            seen.add(a.item.id)
+            out.add(
+                WatchProgress(
+                    itemId = a.item.id,
+                    type = a.item.type,
+                    title = a.item.title,
+                    poster = a.item.poster,
+                    backdrop = a.still,
+                    season = a.season,
+                    episode = a.episode,
+                    episodeTitle = "Nuevo · ${a.episodeTitle}",
+                    positionMs = 0L,
+                    durationMs = 0L,
+                ) to a,
+            )
+        }
+        for (entry in filteredContinue) {
+            if (entry.itemId in seen) continue
+            out.add(entry to null)
+        }
+        out
     }
 
     if (loading && rows.isEmpty()) {
@@ -129,7 +179,7 @@ fun HomeCatalogContent(
             }
         }
 
-        if (filteredContinue.isNotEmpty()) {
+        if (continueItems.isNotEmpty()) {
             item(key = "continue_${tab.id}", contentType = "continue_row") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -141,10 +191,10 @@ fun HomeCatalogContent(
                         contentPadding = PaddingValues(horizontal = hPad),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        items(filteredContinue, key = { "${it.itemId}_${it.season}_${it.episode}" }) { entry ->
+                        items(continueItems, key = { (e, a) -> "${if (a != null) "ne_" else ""}${e.itemId}_${e.season}_${e.episode}" }) { (entry, alert) ->
                             ContinueWatchingCard(
                                 entry = entry,
-                                onClick = { onResumeEntry(entry) },
+                                onClick = { if (alert != null) onOpenDetail(alert.item) else onResumeEntry(entry) },
                                 width = if (ui.isTv) 256.dp else 226.dp,
                             )
                         }

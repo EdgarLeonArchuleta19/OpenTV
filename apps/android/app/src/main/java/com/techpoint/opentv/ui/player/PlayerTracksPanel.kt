@@ -93,6 +93,10 @@ internal fun PlayerTracksPanel(
     externalSubs: List<ExternalSubtitle>,
     activeExternalId: String?,
     subtitleSizeSp: Float,
+    subtitlePreset: String,
+    subtitleDelayMs: Long = 0L,
+    canSyncSubtitles: Boolean = false,
+    nightMode: Boolean = false,
     speed: Float,
     searchingMoreSubs: Boolean,
     canPickLocalFile: Boolean,
@@ -102,6 +106,10 @@ internal fun PlayerTracksPanel(
     onSearchMore: () -> Unit,
     onPickLocalFile: () -> Unit,
     onSubtitleSize: (Float) -> Unit,
+    onSubtitlePreset: (String) -> Unit,
+    onSubtitleDelay: (Long) -> Unit = {},
+    onSyncSubtitleNow: () -> Unit = {},
+    onToggleNightMode: () -> Unit = {},
     onSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -146,7 +154,7 @@ internal fun PlayerTracksPanel(
                 }
             val shown = externalSubs.take(MAX_EXTERNAL_SUBS)
             // Latin-American Spanish is named as such even when the code is plain "es" (SubDL
-            // tells it apart in the label) or OpenSubtitles' "spn".
+            // tells it apart in the label) or OpenSubtitles' "spl"/"ea".
             fun subName(sub: ExternalSubtitle): String =
                 if (SubtitleOrder.isLatamSpanish(sub.lang, sub.label)) "Español (Latinoamérica)"
                 else TrackLabels.languageName(sub.lang) ?: sub.label.ifBlank { "Subtítulo" }
@@ -175,9 +183,37 @@ internal fun PlayerTracksPanel(
 
         val nearestSize = SUBTITLE_SIZES.minByOrNull { kotlin.math.abs(it.first - subtitleSizeSp) }?.first
         val options = buildList {
+            add(PanelEntry("o:nightcap", "Audio", onClick = null))
+            add(
+                PanelEntry(
+                    key = "o:night",
+                    primary = "Modo Noche",
+                    secondary = if (nightMode) "Voces claras · activo" else "Voces claras · menos explosiones",
+                    selected = nightMode,
+                ) { onToggleNightMode() },
+            )
+            if (canSyncSubtitles) {
+                add(PanelEntry("o:synccap", "Sincronía (${SubtitleSync.formatDelay(subtitleDelayMs)})", onClick = null))
+                add(
+                    PanelEntry(
+                        key = "o:sync:now",
+                        primary = "El diálogo sonó ahora",
+                        secondary = "Ajuste automático en 1 toque",
+                    ) { onSyncSubtitleNow() },
+                )
+                add(PanelEntry("o:sync:minus", "Adelantar -0.5 s") { onSubtitleDelay(subtitleDelayMs - 500L) })
+                add(PanelEntry("o:sync:plus", "Retrasar +0.5 s") { onSubtitleDelay(subtitleDelayMs + 500L) })
+                if (subtitleDelayMs != 0L) {
+                    add(PanelEntry("o:sync:reset", "Reiniciar sincronía (0.0 s)") { onSubtitleDelay(0L) })
+                }
+            }
             add(PanelEntry("o:size", "Tamaño de subtítulos", onClick = null))
             SUBTITLE_SIZES.forEach { (sp, name) ->
                 add(PanelEntry("o:size:$sp", name, selected = sp == nearestSize) { onSubtitleSize(sp) })
+            }
+            add(PanelEntry("o:look", "Estilo de subtítulos", onClick = null))
+            SubtitleLook.PRESETS.forEach { (id, name) ->
+                add(PanelEntry("o:look:$id", name, selected = id == subtitlePreset) { onSubtitlePreset(id) })
             }
             add(PanelEntry("o:speedcap", "Velocidad", onClick = null))
             add(

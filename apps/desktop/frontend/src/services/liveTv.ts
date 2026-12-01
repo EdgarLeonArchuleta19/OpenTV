@@ -1,5 +1,13 @@
-import type { EpgNowNext, EpgProgram, LiveChannel, M3uPlaylist } from '../types/models';
+import type {
+  EpgNowNext,
+  EpgProgram,
+  InstalledPlugin,
+  LiveChannel,
+  M3uPlaylist,
+  PluginLiveChannel,
+} from '../types/models';
 import { desktopApi } from './tauri';
+import { jsPluginRunner } from './jsPlugins';
 import { guessGuideCountry, isPlaceholderGuide } from './liveSchedule';
 
 const ADULT_RE = /\b(xxx|adult|adulto|adultos|porn|porno|erotic|erotico|18\+|\+18|onlyfans|sex|hentai|nsfw)\b/i;
@@ -45,11 +53,21 @@ const EPG_TTL_MS = 5 * 60_000;
 const channelCache = new Map<string, { at: number; value: ChannelList }>();
 const epgCache = new Map<string, { at: number; value: Record<string, EpgNowNext> }>();
 
-function playlistsKey(playlists: M3uPlaylist[]): string {
-  return playlists
+function livePlugins(plugins: InstalledPlugin[]): InstalledPlugin[] {
+  return plugins.filter(
+    (p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive)),
+  );
+}
+
+function playlistsKey(playlists: M3uPlaylist[], plugins: InstalledPlugin[] = []): string {
+  const lists = playlists
     .filter((p) => p.enabled && p.url)
     .map((p) => `${p.id}|${p.url}|${p.allowLan ? 1 : 0}`)
     .join('||');
+  const sources = livePlugins(plugins)
+    .map((p) => `${p.id}|${p.url}|${p.allowLan ? 1 : 0}`)
+    .join('||');
+  return `${lists}::${sources}`;
 }
 
 /** Cached channel list for these playlists, if still fresh (sync, for first render). */
@@ -60,8 +78,8 @@ export function clearLiveTvCache(): void {
   supplementCache.clear();
 }
 
-export function peekLiveChannels(playlists: M3uPlaylist[]): ChannelList | undefined {
-  const hit = channelCache.get(playlistsKey(playlists));
+export function peekLiveChannels(playlists: M3uPlaylist[], plugins: InstalledPlugin[] = []): ChannelList | undefined {
+  const hit = channelCache.get(playlistsKey(playlists, plugins));
   return hit && Date.now() - hit.at < CHANNELS_TTL_MS ? hit.value : undefined;
 }
 
@@ -71,20 +89,64 @@ export function peekEpgNowNext(epgUrls: string[]): Record<string, EpgNowNext> | 
   return hit && Date.now() - hit.at < EPG_TTL_MS ? hit.value : undefined;
 }
 
-export async function loadLiveChannels(playlists: M3uPlaylist[], force = false): Promise<ChannelList> {
-  const key = playlistsKey(playlists);
+export async function loadLiveChannels(
+  playlists: M3uPlaylist[],
+  plugins: InstalledPlugin[] = [],
+  force = false,
+): Promise<ChannelList> {
+  const key = playlistsKey(playlists, plugins);
   if (!force) {
-    const cached = peekLiveChannels(playlists);
+    const cached = peekLiveChannels(playlists, plugins);
     if (cached) return cached;
   }
-  const value = await fetchLiveChannels(playlists);
+  const value = await fetchLiveChannels(playlists, plugins);
+  // Never cache an empty list: one failed page load would hide Live TV for the whole TTL.
   if (value.channels.length > 0) channelCache.set(key, { at: Date.now(), value });
   return value;
 }
 
-async function fetchLiveChannels(playlists: M3uPlaylist[]): Promise<ChannelList> {
+/**
+ * Stable id for a plugin channel: FNV-1a (32-bit, UTF-16 units) of the stream URL, so
+ * favorites survive a page reordering its streams. Same hash as live_sources.rs and
+ * LiveChannelId.kt.
+ */
+export function liveChannelId(pluginId: string, url: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < url.length; i++) {
+    h ^= url.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${pluginId}_${(h >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function pluginChannel(
+  plugin: InstalledPlugin,
+  row: PluginLiveChannel,
+  epgUrls: Set<string>,
+): LiveChannel {
+  const epgUrl = String(row.epgUrl || '').trim();
+  if (epgUrl) epgUrls.add(epgUrl);
+  return {
+    id: liveChannelId(plugin.id, row.url),
+    name: row.name,
+    url: row.url,
+    logo: row.logo || '',
+    group: row.group || 'En vivo',
+    tvgId: row.tvgId || '',
+    tvgName: row.tvgName || row.name,
+    epgUrl,
+    userAgent: row.userAgent || '',
+    referrer: row.referrer || '',
+    headers: row.headers || {},
+    playlistId: plugin.id,
+    allowLan: Boolean(plugin.allowLan),
+  };
+}
+
+async function fetchLiveChannels(playlists: M3uPlaylist[], plugins: InstalledPlugin[]): Promise<ChannelList> {
   const enabled = playlists.filter((p) => p.enabled && p.url);
-  if (enabled.length === 0) return { channels: [], epgUrls: [] };
+  const sources = livePlugins(plugins);
+  if (enabled.length === 0 && sources.length === 0) return { channels: [], epgUrls: [] };
 
   const epgUrls = new Set<string>();
   const batches = await Promise.all(
@@ -131,8 +193,27 @@ async function fetchLiveChannels(playlists: M3uPlaylist[]): Promise<ChannelList>
     }),
   );
 
+  const webSources = sources.filter((p) => p.kind === 'live-web');
+  const webBatches = await Promise.all(
+    webSources.map(async (plugin) => {
+      const res = await desktopApi.service<{ channels?: PluginLiveChannel[] }>('liveSources', {
+        url: plugin.baseUrl || plugin.url,
+        allowLan: Boolean(plugin.allowLan),
+      });
+      return (res?.channels || []).map((row) => pluginChannel(plugin, row, epgUrls));
+    }),
+  );
+
+  const jsResults = await jsPluginRunner.fetchLiveChannels(plugins);
+  const jsChannels = jsResults.flatMap((result) => {
+    const plugin = plugins.find((p) => p.id === result.pluginId);
+    if (!plugin) return [];
+    return result.channels.map((row) => pluginChannel(plugin, row, epgUrls));
+  });
+
   const seen = new Set<string>();
-  const channels = batches.flat().filter((c) => {
+  const channels = [...batches.flat(), ...webBatches.flat(), ...jsChannels].filter((c) => {
+    if (ADULT_RE.test(c.name) || ADULT_RE.test(c.group)) return false;
     if (seen.has(c.url)) return false;
     seen.add(c.url);
     return true;
@@ -303,17 +384,16 @@ export async function loadSupplementNowNext(
 }
 
 export async function resolveLiveStream(channel: LiveChannel, forceProxy = false): Promise<string> {
-  const needsProxy = forceProxy || Boolean(channel.userAgent || channel.referrer);
-  if (!needsProxy) return channel.url;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(channel.headers || {}) };
   if (channel.userAgent) headers['User-Agent'] = channel.userAgent;
   if (channel.referrer) headers['Referer'] = channel.referrer;
+  if (!forceProxy && Object.keys(headers).length === 0) return channel.url;
 
   const res = await desktopApi.service<{ url?: string; proxyPath?: string }>('resolveExternal', {
     url: channel.url,
     headers,
     forceProxy: true,
-    allowLan: false,
+    allowLan: Boolean(channel.allowLan),
   });
   return res?.proxyPath || res?.url || channel.url;
 }

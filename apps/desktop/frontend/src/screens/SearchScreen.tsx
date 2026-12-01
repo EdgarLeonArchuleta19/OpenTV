@@ -1,9 +1,41 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Clock, LayoutGrid, List, Search, X } from 'lucide-react';
 import type { InstalledPlugin, MediaItem } from '../types/models';
 import { loadCatalogSection, searchAllCatalogs } from '../services/stremio';
-import { resizedImageUrl } from '../services/tauri';
+import { coreListItems } from '../services/sectionContent';
+import { desktopApi, resizedImageUrl } from '../services/tauri';
 import { PosterCard } from '../components/CommonComponents';
+
+interface BrowsePreset {
+  id: string;
+  label: string;
+  group: 'time' | 'genre';
+  lists: string[];
+  matchGenres?: string[];
+}
+
+const TIME_PRESETS: BrowsePreset[] = [
+  { id: 't_90', label: '≤ 90 min', group: 'time', lists: ['cat:movie:short:90'] },
+  { id: 't_120', label: '≤ 2 h', group: 'time', lists: ['cat:movie:short:120'] },
+  { id: 't_mini', label: 'Miniseries', group: 'time', lists: ['cat:tv:miniseries'] },
+];
+
+const GENRE_PRESETS: BrowsePreset[] = [
+  { id: 'g_action', label: 'Acción', group: 'genre', lists: ['cat:movie:genre:28', 'cat:tv:genre:10759'], matchGenres: ['acción', 'action'] },
+  { id: 'g_comedy', label: 'Comedia', group: 'genre', lists: ['cat:movie:genre:35', 'cat:tv:genre:35'], matchGenres: ['comedia', 'comedy'] },
+  { id: 'g_drama', label: 'Drama', group: 'genre', lists: ['cat:movie:genre:18', 'cat:tv:genre:18'], matchGenres: ['drama'] },
+  { id: 'g_horror', label: 'Terror', group: 'genre', lists: ['cat:movie:genre:27'], matchGenres: ['terror', 'horror'] },
+  { id: 'g_scifi', label: 'Ciencia ficción', group: 'genre', lists: ['cat:movie:genre:878', 'cat:tv:genre:10765'], matchGenres: ['ciencia ficción', 'sci-fi', 'science fiction'] },
+  { id: 'g_thriller', label: 'Suspenso', group: 'genre', lists: ['cat:movie:genre:53'], matchGenres: ['suspenso', 'suspense', 'thriller'] },
+  { id: 'g_anim', label: 'Animación', group: 'genre', lists: ['cat:movie:genre:16'], matchGenres: ['animación', 'animation'] },
+  { id: 'g_family', label: 'Familia', group: 'genre', lists: ['cat:movie:genre:10751'], matchGenres: ['familia', 'family'] },
+  { id: 'g_anime', label: 'Anime', group: 'genre', lists: ['anime:popular'], matchGenres: ['anime'] },
+];
+
+const KIDS_PRESETS: BrowsePreset[] = [
+  { id: 'k_movies', label: 'Películas', group: 'genre', lists: ['kids-movies'] },
+  { id: 'k_series', label: 'Series', group: 'genre', lists: ['kids-series'] },
+];
 
 interface SearchScreenProps {
   kidsOnly: boolean;
@@ -42,6 +74,73 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [activePreset, setActivePreset] = useState<BrowsePreset | null>(null);
+  const [presetResults, setPresetResults] = useState<MediaItem[]>([]);
+  const [loadingPreset, setLoadingPreset] = useState(false);
+
+  const visiblePresets = useMemo(
+    () => (kidsOnly ? KIDS_PRESETS : [...TIME_PRESETS, ...GENRE_PRESETS]),
+    [kidsOnly],
+  );
+
+  const selectPreset = async (preset: BrowsePreset) => {
+    if (activePreset?.id === preset.id) {
+      setActivePreset(null);
+      setPresetResults([]);
+      return;
+    }
+    setActivePreset(preset);
+    // Time chips always switch to browsing by duration/format (clearing any active text query).
+    if (preset.group === 'time' && (hasSearched || query)) {
+      setQuery('');
+      setResults([]);
+      setHasSearched(false);
+    }
+    // If a text search is active and this is a genre chip, filter the text results locally.
+    if (hasSearched && preset.group === 'genre' && preset.matchGenres) return;
+    setLoadingPreset(true);
+    setPresetResults([]);
+    const seq = ++searchSeq.current;
+    try {
+      const batches = await Promise.all(
+        preset.lists.map(async (list) => {
+          const res = await desktopApi.tmdb<{ items?: Array<Record<string, unknown>> }>(list);
+          return coreListItems(list, Array.isArray(res?.items) ? res.items : []);
+        }),
+      );
+      if (seq !== searchSeq.current) return;
+      const seen = new Set<string>();
+      const merged: MediaItem[] = [];
+      for (const batch of batches) {
+        for (const it of batch) {
+          if (!seen.has(it.id)) {
+            seen.add(it.id);
+            merged.push(it);
+          }
+        }
+      }
+      setPresetResults(merged);
+    } finally {
+      if (seq === searchSeq.current) setLoadingPreset(false);
+    }
+  };
+
+  const displayedResults = useMemo(() => {
+    if (hasSearched) {
+      if (activePreset?.group === 'genre' && activePreset.matchGenres) {
+        if (activePreset.id === 'g_anime') return results.filter((r) => r.isAnime || r.type === 'anime');
+        const needles = activePreset.matchGenres;
+        return results.filter((r) =>
+          r.genres.some((g) => needles.some((n) => g.toLowerCase().includes(n))),
+        );
+      }
+      return results;
+    }
+    return activePreset ? presetResults : [];
+  }, [activePreset, hasSearched, presetResults, results]);
+
+  const showingResults = hasSearched || Boolean(activePreset);
+  const isBusy = hasSearched ? searching : loadingPreset;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -76,6 +175,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     const clean = text.trim();
     if (clean.length < 2) return;
     const seq = ++searchSeq.current;
+    if (activePreset?.group === 'time') {
+      setActivePreset(null);
+      setPresetResults([]);
+    }
     setSearching(true);
     setHasSearched(true);
     if (addRecent) onAddRecent(clean);
@@ -107,7 +210,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         type="button"
         onClick={onBack}
         aria-label="Volver"
-        className="fixed top-[50px] left-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/70 text-fg backdrop-blur-xl transition hover:border-fg/40 hover:bg-fg/15 cursor-pointer"
+        className="fixed top-[50px] left-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/[0.93] text-fg transition hover:border-fg/40 hover:bg-[color-mix(in_srgb,var(--ot-text)_15%,var(--ot-surface))] cursor-pointer"
       >
         <ChevronLeft className="h-5 w-5" />
       </button>
@@ -165,12 +268,41 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         </form>
       </div>
 
+      {/* Quick Time & Genre Filter Chips */}
+      <div
+        style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
+        className="ot-no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto border-b border-fg/[0.06] py-3"
+      >
+        {visiblePresets.map((p, idx) => {
+          const on = activePreset?.id === p.id;
+          const divider = !kidsOnly && idx === TIME_PRESETS.length;
+          return (
+            <React.Fragment key={p.id}>
+              {divider && <span className="mx-1 h-5 w-px shrink-0 bg-fg/15" />}
+              <button
+                type="button"
+                onClick={() => void selectPreset(p)}
+                style={on ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' } : undefined}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition cursor-pointer ${
+                  on
+                    ? 'border-transparent'
+                    : 'border-fg/10 bg-fg/[0.05] text-fg/80 hover:border-fg/20 hover:bg-fg/[0.11] hover:text-fg'
+                }`}
+              >
+                {p.group === 'time' && <Clock className="h-3.5 w-3.5 opacity-80" />}
+                <span>{p.label}</span>
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
       {/* Scrollable Results / Popular Body */}
       <div
         style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
         className="ot-scroll flex-1 overflow-y-auto pt-7 pb-16"
       >
-        {!hasSearched ? (
+        {!showingResults ? (
           <div className="space-y-9">
             {/* Búsquedas recientes */}
             {recentSearches.length > 0 && (
@@ -230,7 +362,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                       item={item}
                       fluid
                       captionMode="title"
-                      onClick={() => onOpenTitle(item)}
+                      onSelect={onOpenTitle}
                     />
                   ))}
                 </div>
@@ -242,7 +374,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             {/* Exact `buscador.jpg` results bar: count on left, Cuadrícula | Lista capsule on right */}
             <div className="flex items-center justify-between">
               <span className="text-[16px] font-semibold text-fg/85">
-                {searching ? 'Buscando…' : `${results.length} ${results.length === 1 ? 'resultado' : 'resultados'}`}
+                {isBusy
+                  ? 'Buscando…'
+                  : `${displayedResults.length} ${displayedResults.length === 1 ? 'resultado' : 'resultados'}${activePreset ? ` · ${activePreset.label}` : ''}`}
               </span>
 
               <div className="inline-flex rounded-full border border-fg/10 bg-fg/[0.06] p-1">
@@ -275,14 +409,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </div>
             </div>
 
-            {searching ? (
+            {isBusy ? (
               <div className="flex justify-center py-24">
                 <div
                   style={{ borderTopColor: 'var(--ot-accent)' }}
                   className="h-9 w-9 animate-spin rounded-full border-2 border-fg/15"
                 />
               </div>
-            ) : results.length === 0 ? (
+            ) : displayedResults.length === 0 ? (
               <div className="space-y-2 py-24 text-center">
                 <div className="font-display text-[22px] font-bold text-fg">No hay resultados</div>
                 <p className="text-[14.5px] text-fg/55 light:text-muted">
@@ -294,19 +428,19 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </div>
             ) : viewMode === 'grid' ? (
               <div className="grid grid-cols-4 gap-x-5 gap-y-7 md:grid-cols-6">
-                {results.map((item) => (
+                {displayedResults.map((item) => (
                   <PosterCard
                     key={item.id}
                     item={item}
                     fluid
                     captionMode="full"
-                    onClick={() => onOpenTitle(item)}
+                    onSelect={onOpenTitle}
                   />
                 ))}
               </div>
             ) : (
               <div className="space-y-2.5">
-                {results.map((item) => {
+                {displayedResults.map((item) => {
                   const img = resizedImageUrl(item.poster, 180);
                   const kind = item.type === 'movie' ? 'Película' : 'Serie';
                   return (

@@ -46,6 +46,9 @@ object TrackLabels {
         val base = norm.substringBefore('-')
         val region = norm.substringAfter('-', "")
         if (base in setOf("und", "mul", "zxx", "mis", "unk")) return null
+        // OpenSubtitles' own Spanish codes (same table as PC's langName in stremio.ts).
+        if (norm == "spn") return "Español (España)"
+        if (norm == "spl" || norm == "ea") return "Español (Latinoamérica)"
         val lang = LANGS[base]
         if (lang != null) {
             return when {

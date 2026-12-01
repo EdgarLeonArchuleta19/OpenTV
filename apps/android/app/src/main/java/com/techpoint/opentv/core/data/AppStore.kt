@@ -120,6 +120,7 @@ class AppStore(context: Context) {
         return base.copy(
             profiles = safeProfiles,
             activeProfileId = safeActive,
+            m3uPlaylists = base.m3uPlaylists.filterNot { PluginCatalogs.isRetiredM3uUrl(it.url) },
             plugins = seededPlugins,
             requiredLatestVersion = if (stillOutdated) base.requiredLatestVersion else "",
             requiredLatestNotes = if (stillOutdated) base.requiredLatestNotes else "",
@@ -365,6 +366,14 @@ class AppStore(context: Context) {
         s.copy(m3uPlaylists = s.m3uPlaylists + playlist)
     }
 
+    fun setM3uEnabled(url: String, enabled: Boolean) = mutate { s ->
+        s.copy(
+            m3uPlaylists = s.m3uPlaylists.map {
+                if (it.url.equals(url, ignoreCase = true)) it.copy(enabled = enabled) else it
+            },
+        )
+    }
+
     fun removeM3uPlaylist(url: String) = mutate { s ->
         s.copy(m3uPlaylists = s.m3uPlaylists.filterNot { it.url.equals(url, ignoreCase = true) })
     }
@@ -421,6 +430,7 @@ class AppStore(context: Context) {
             val safePlugins = PluginCatalogs.seedBuiltins(imported.plugins.take(100))
             val safeM3u = imported.m3uPlaylists
                 .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+                .filterNot { PluginCatalogs.isRetiredM3uUrl(it.url) }
                 .take(50)
             val sanitized = imported.copy(
                 version = 2,

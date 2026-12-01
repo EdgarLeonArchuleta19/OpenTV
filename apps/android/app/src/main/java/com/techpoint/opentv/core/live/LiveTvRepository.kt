@@ -1,7 +1,9 @@
 package com.techpoint.opentv.core.live
 
+import com.techpoint.opentv.core.jsplugins.JsPluginHost
 import com.techpoint.opentv.core.model.EpgNowNext
 import com.techpoint.opentv.core.model.EpgProgram
+import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.LiveChannel
 import com.techpoint.opentv.core.model.M3uPlaylist
 import com.techpoint.opentv.service.RustServiceBridge
@@ -23,7 +25,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Loads user M3U playlists, filters adult groups, loads EPG "Ahora / Después",
  * 12h channel schedules (`epgSchedule`), and resolves live streams via Rust `opentv-core`.
  */
-class LiveTvRepository {
+class LiveTvRepository(
+    private val jsPlugins: JsPluginHost? = null,
+) {
 
     private val adultGroupRe = Regex(
         // "18+" / "+18" sit outside \b: '+' is not a word char, so \b would never match around it.
@@ -31,9 +35,13 @@ class LiveTvRepository {
         RegexOption.IGNORE_CASE,
     )
 
-    suspend fun loadChannels(playlists: List<M3uPlaylist>): Pair<List<LiveChannel>, List<String>> = coroutineScope {
+    suspend fun loadChannels(
+        playlists: List<M3uPlaylist>,
+        plugins: List<InstalledPlugin> = emptyList(),
+    ): Pair<List<LiveChannel>, List<String>> = coroutineScope {
         val enabled = playlists.filter { it.enabled && it.url.isNotBlank() }
-        if (enabled.isEmpty()) return@coroutineScope emptyList<LiveChannel>() to emptyList()
+        val liveSources = plugins.filter { !it.disabled && (it.kind == "live-web" || it.hasLive) }
+        if (enabled.isEmpty() && liveSources.isEmpty()) return@coroutineScope emptyList<LiveChannel>() to emptyList()
 
         val epgUrls = mutableSetOf<String>()
         val jobs = enabled.map { pl ->
@@ -75,7 +83,47 @@ class LiveTvRepository {
             }
         }
 
-        val channels = jobs.awaitAll().flatten().distinctBy { it.url }
+        val webJobs = liveSources.filter { it.kind == "live-web" }.map { plugin ->
+            async {
+                val res = RustServiceBridge.callRpc(
+                    "liveSources",
+                    buildJsonObject {
+                        put("url", plugin.baseUrl.ifBlank { plugin.url })
+                        put("allowLan", plugin.allowLan)
+                    },
+                )
+                (res["channels"] as? JsonArray).orEmpty().mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val url = o.str("url")
+                    val name = o.str("name")
+                    val group = o.str("group").ifBlank { "En vivo" }
+                    if (url.isBlank() || name.isBlank()) return@mapNotNull null
+                    if (adultGroupRe.containsMatchIn(group) || adultGroupRe.containsMatchIn(name)) {
+                        return@mapNotNull null
+                    }
+                    val epgUrl = o.str("epgUrl")
+                    if (epgUrl.isNotBlank()) synchronized(epgUrls) { epgUrls.add(epgUrl) }
+                    LiveChannel(
+                        id = liveChannelId(plugin.id, url),
+                        name = name,
+                        url = url,
+                        logo = o.str("logo"),
+                        group = group,
+                        tvgId = o.str("tvgId"),
+                        tvgName = o.str("tvgName").ifBlank { name },
+                        epgUrl = epgUrl,
+                        userAgent = o.str("userAgent"),
+                        referrer = o.str("referrer"),
+                        headers = o.headerMap(),
+                        playlistId = plugin.id,
+                        allowLan = plugin.allowLan,
+                    )
+                }
+            }
+        }
+
+        val jsChannels = jsPlugins?.fetchLiveChannels(plugins).orEmpty()
+        val channels = (jobs + webJobs).awaitAll().flatten().plus(jsChannels).distinctBy { it.url }
         channels to epgUrls.toList()
     }
 
@@ -211,22 +259,24 @@ class LiveTvRepository {
 
     /** Resolves a live channel URL (proxies via Rust when custom headers or CORS fallback needed). */
     suspend fun resolveLiveUrl(channel: LiveChannel, forceProxy: Boolean = false): String {
-        val needsProxy = forceProxy || channel.userAgent.isNotBlank() || channel.referrer.isNotBlank()
-        if (!needsProxy) return channel.url
+        val headers = LinkedHashMap(channel.headers)
+        if (channel.userAgent.isNotBlank()) headers["User-Agent"] = channel.userAgent
+        if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
+        if (!forceProxy && headers.isEmpty()) return channel.url
 
-        val headers = buildJsonObject {
-            if (channel.userAgent.isNotBlank()) put("User-Agent", channel.userAgent)
-            if (channel.referrer.isNotBlank()) put("Referer", channel.referrer)
-        }
+        val headerJson = buildJsonObject { headers.forEach { (key, value) -> put(key, value) } }
         val res = RustServiceBridge.callRpc(
             "resolveExternal",
             buildJsonObject {
                 put("url", channel.url)
-                put("headers", headers)
+                put("headers", headerJson)
                 put("forceProxy", true)
+                put("allowLan", channel.allowLan)
             },
         )
-        return (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: channel.url
+        return (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: (res["proxyPath"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: channel.url
     }
 
     private fun JsonObject.toProgram(): EpgProgram? {
@@ -246,6 +296,16 @@ class LiveTvRepository {
 
     private fun JsonObject.str(key: String): String =
         (this[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+    private fun JsonObject.headerMap(): Map<String, String> {
+        val obj = this["headers"] as? JsonObject ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((key, value) in obj) {
+            val v = (value as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (key.isNotBlank() && v.isNotBlank()) out[key] = v.take(512)
+        }
+        return out
+    }
 
     private companion object {
         const val SUPPLEMENT_TTL_MS = 30 * 60_000L

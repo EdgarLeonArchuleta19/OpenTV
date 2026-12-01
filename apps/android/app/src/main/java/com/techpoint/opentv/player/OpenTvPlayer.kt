@@ -29,6 +29,9 @@ import com.techpoint.opentv.core.model.StreamSource
 import com.techpoint.opentv.core.ranking.SourceRanker
 import com.techpoint.opentv.service.RustServiceBridge
 import com.techpoint.opentv.ui.player.EpisodeFlow
+import com.techpoint.opentv.ui.player.SubtitleCue
+import com.techpoint.opentv.ui.player.SubtitleSync
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +48,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -112,6 +116,11 @@ class OpenTvPlayer(
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    /** URL the renderer actually loaded (proxy token / resolved live hop included). */
+    val playbackUrl: String get() = lastPlaybackUrl
+    /** Original source headers, needed when a decoder opens the URL a second time. */
+    val playbackHeaders: Map<String, String> get() = currentHeaders
+
     private var exo: ExoPlayer? = null
     private var attachedSurface: SurfaceView? = null
     private var playerListener: Player.Listener? = null
@@ -145,6 +154,36 @@ class OpenTvPlayer(
     private var liveRetryJob: Job? = null
     private var activeExternalSubUrl: String? = null
     private var lastPlaybackUrl: String = ""
+    private val nightModeProcessor = NightModeAudioProcessor()
+    private var subtitleDelayMs: Long = 0L
+    private var externalCues: List<SubtitleCue> = emptyList()
+
+    /** Enables or disables Night Mode (dialogue boost + dynamic-range compression). */
+    fun setNightMode(enabled: Boolean) {
+        nightModeProcessor.enabled = enabled
+    }
+
+    /** Applies a subtitle timing offset (ms) immediately for loaded external subtitles. */
+    fun setSubtitleDelayMs(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-60_000L, 60_000L)
+        subtitleDelayMs = clamped
+        if (externalCues.isNotEmpty()) {
+            val pos = exo?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+            val lines = SubtitleSync.cueLinesAt(externalCues, pos - clamped)
+            _state.update { it.copy(subtitleCues = lines, subtitleBitmaps = emptyList()) }
+        }
+    }
+
+    /** 1-tap sync ("El diálogo sonó ahora"): aligns the nearest subtitle cue to current playback. */
+    fun syncSubtitleNow(): Long? {
+        if (externalCues.isEmpty()) return null
+        val pos = exo?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+        val next = SubtitleSync.computeOneTapDelayMs(externalCues, pos, subtitleDelayMs) ?: return null
+        setSubtitleDelayMs(next)
+        return next
+    }
+
+    fun hasSyncableExternalSubtitles(): Boolean = externalCues.isNotEmpty()
 
     // "Ajustes → Reproducción" language preferences (ISO 639-1), applied to every new player.
     private var preferredAudioLang = "es"
@@ -197,7 +236,18 @@ class OpenTvPlayer(
         // - EXTENSION_RENDERER_MODE_ON tries hardware MediaCodec & HDMI passthrough first (zero CPU waste
         //   on 1 GB Fire TV) and falls back automatically to bundled FFmpeg software decoders for
         //   AC-3, E-AC-3, DTS, DTS-HD, TrueHD, MLP, FLAC, ALAC, Vorbis, Opus, MP2, WMA & PCM.
-        val renderersFactory = DefaultRenderersFactory(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(nightModeProcessor))
+                    .build()
+        }
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
@@ -263,6 +313,7 @@ class OpenTvPlayer(
             }
 
             override fun onCues(cueGroup: CueGroup) {
+                if (externalCues.isNotEmpty()) return
                 val lines = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }
                 val bitmaps = cueGroup.cues.mapNotNull { c ->
                     val bmp = c.bitmap ?: return@mapNotNull null
@@ -293,7 +344,7 @@ class OpenTvPlayer(
                     _state.update { it.copy(isBuffering = true, errorMessage = "", statusBanner = "Reconectando por proxy…") }
                     scope.launch {
                         val proxied = resolvePlayableUrl(liveRawUrl, emptyMap(), forceProxy = true)
-                        loadUrl(proxied, resumeMs = 0L, isLive = true)
+                        loadUrl(proxied.url, resumeMs = 0L, isLive = true, isHls = proxied.isHls)
                     }
                     return
                 }
@@ -316,9 +367,12 @@ class OpenTvPlayer(
                     liveRetryJob?.cancel()
                     liveRetryJob = scope.launch {
                         delay(backoffMs)
-                        val url = if (liveRawUrl.startsWith("http://127.0.0.1:")) liveRawUrl
-                        else resolvePlayableUrl(liveRawUrl, emptyMap(), forceProxy = true)
-                        loadUrl(url, resumeMs = 0L, isLive = true)
+                        if (liveRawUrl.startsWith("http://127.0.0.1:")) {
+                            loadUrl(liveRawUrl, resumeMs = 0L, isLive = true)
+                        } else {
+                            val proxied = resolvePlayableUrl(liveRawUrl, emptyMap(), forceProxy = true)
+                            loadUrl(proxied.url, resumeMs = 0L, isLive = true, isHls = proxied.isHls)
+                        }
                     }
                     return
                 }
@@ -376,6 +430,7 @@ class OpenTvPlayer(
         }
         expectedRuntimeMin = if (episode > 0) runtimeMin else 0
         currentSource = source
+        currentHeaders = source.headers
         startResumeMs = resumeMs
         startSeason = season
         startEpisode = episode
@@ -431,10 +486,12 @@ class OpenTvPlayer(
                 startTorrentRace(source, startRanked, resumeMs, startSeason, startEpisode)
             } else {
                 RustServiceBridge.stopTorrent()
-                // Cheap 2-byte check: an expired / rate-limited link (403, 429...) is skipped at once
-                // instead of waiting for the 30 s startup watchdog.
-                if (isRefused(source)) {
-                    if (!isActive || currentSource?.id != source.id) return@launch
+                // One Range probe in Rust follows redirects, sniffs HLS AND reports a refusal, so an
+                // expired / rate-limited link (403, 429...) is skipped at once instead of waiting for
+                // the 30 s startup watchdog, without a separate round trip before playback.
+                val resolved = resolvePlayableUrl(source.url, source.headers, checkRefused = source.url.startsWith("http"))
+                if (!isActive || currentSource?.id != source.id) return@launch
+                if (resolved.refused) {
                     Log.w(TAG, "source refused by server: ${source.addonName} - ${hostOf(source.url)}")
                     lastFailureRefused = true
                     hostOf(source.url)?.let { failedHosts.add(it) }
@@ -444,10 +501,8 @@ class OpenTvPlayer(
                     }
                     return@launch
                 }
-                val resolvedUrl = resolvePlayableUrl(source.url, source.headers)
-                if (!isActive || currentSource?.id != source.id) return@launch
                 _state.update { it.copy(statusBanner = "Cargando video…") }
-                loadUrl(resolvedUrl, resumeMs, isLive = false)
+                loadUrl(resolved.url, resumeMs, isLive = false, isHls = resolved.isHls)
                 armStartupWatchdog(source)
             }
         }
@@ -577,6 +632,8 @@ class OpenTvPlayer(
     }
 
     fun selectTextTrack(choice: TrackChoice?) {
+        externalCues = emptyList()
+        activeExternalSubUrl = null
         val p = exo ?: return
         val builder = p.trackSelectionParameters.buildUpon()
         if (choice == null) {
@@ -623,7 +680,44 @@ class OpenTvPlayer(
                 (firstObj?.get("url") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: subUrl
             } else subUrl
 
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = if (proxiedSub.startsWith("content://")) {
+                        context.contentResolver.openInputStream(android.net.Uri.parse(proxiedSub))
+                            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    } else {
+                        val conn = java.net.URL(proxiedSub).openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 8_000
+                        conn.readTimeout = 10_000
+                        try {
+                            conn.inputStream.bufferedReader().use { it.readText() }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    SubtitleSync.parseCues(raw)
+                }.getOrDefault(emptyList())
+            }
+
             val p = exo ?: return@launch
+            if (activeExternalSubUrl != subUrl) return@launch
+            if (parsed.isNotEmpty()) {
+                // Keep external SRT/VTT cues in memory: zero video reload and instant delay/1-tap sync.
+                externalCues = parsed
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                _state.update {
+                    it.copy(
+                        subtitleCues = SubtitleSync.cueLinesAt(parsed, pos - subtitleDelayMs),
+                        subtitleBitmaps = emptyList(),
+                    )
+                }
+                return@launch
+            }
+
+            externalCues = emptyList()
             val pos = p.currentPosition.coerceAtLeast(0L)
             val mime = if (subUrl.contains(".vtt", ignoreCase = true) || proxiedSub.contains(".vtt", ignoreCase = true)) {
                 MimeTypes.TEXT_VTT
@@ -651,6 +745,8 @@ class OpenTvPlayer(
         startupWatchdog?.cancel()
         fallbackQueue = emptyList()
         currentSource = null
+        externalCues = emptyList()
+        activeExternalSubUrl = null
         liveRetryJob?.cancel()
         torrentPollJob?.cancel()
         RustServiceBridge.stopTorrent()
@@ -701,13 +797,13 @@ class OpenTvPlayer(
         val res = RustServiceBridge.callRpc(
             "torrentStart",
             buildJsonObject {
-                put("hash", source.infoHash)
+                put("infoHash", source.infoHash)
                 source.fileIdx?.let { put("fileIdx", it) }
                 if (source.filename.isNotBlank()) put("filename", source.filename)
                 if (season > 0) put("season", season)
                 if (episode > 0) put("episode", episode)
                 if (source.trackers.isNotEmpty()) {
-                    put("trackers", buildJsonArray { source.trackers.forEach { add(JsonPrimitive(it)) } })
+                    put("sources", buildJsonArray { source.trackers.forEach { add(JsonPrimitive(it)) } })
                 }
                 if (alts.isNotEmpty()) {
                     put(
@@ -716,11 +812,11 @@ class OpenTvPlayer(
                             alts.forEach { alt ->
                                 add(
                                     buildJsonObject {
-                                        put("hash", alt.infoHash)
+                                        put("infoHash", alt.infoHash)
                                         alt.fileIdx?.let { put("fileIdx", it) }
                                         if (alt.filename.isNotBlank()) put("filename", alt.filename)
                                         if (alt.trackers.isNotEmpty()) {
-                                            put("trackers", buildJsonArray { alt.trackers.forEach { add(JsonPrimitive(it)) } })
+                                            put("sources", buildJsonArray { alt.trackers.forEach { add(JsonPrimitive(it)) } })
                                         }
                                     },
                                 )
@@ -767,16 +863,22 @@ class OpenTvPlayer(
         }
     }
 
+    /** Playable URL from `resolveExternal`; [refused] only when `checkRefused` was requested. */
+    private class ResolvedUrl(val url: String, val isHls: Boolean, val refused: Boolean)
+
     private suspend fun resolvePlayableUrl(
         url: String,
         headers: Map<String, String>,
         forceProxy: Boolean = false,
-    ): String {
+        checkRefused: Boolean = false,
+    ): ResolvedUrl {
         val res = RustServiceBridge.callRpc(
             "resolveExternal",
             buildJsonObject {
                 put("url", url)
                 if (forceProxy) put("forceProxy", true)
+                // Same verdict as the former separate 2-byte `pluginFetch` check (Rust `probe_refused`).
+                if (checkRefused) put("checkRefused", true)
                 if (headers.isNotEmpty()) {
                     put("headers", buildJsonObject { headers.forEach { (k, v) -> put(k, v) } })
                 }
@@ -785,6 +887,10 @@ class OpenTvPlayer(
         // `proxyPath` is the URL the local proxy can actually serve (headers,
         // redirects and HLS rewrites already applied). The original `url` is
         // only a fallback when the resolver did not produce a proxied path.
+        val isHls = (res["isHls"] as? JsonPrimitive)?.booleanOrNull == true
+        if ((res["refused"] as? JsonPrimitive)?.booleanOrNull == true) {
+            return ResolvedUrl(url, isHls = false, refused = true)
+        }
         val proxyPath = (res["proxyPath"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         val token = (res["token"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: proxyPath?.let { Regex("/media/([^/]+)/").find(it)?.groupValues?.getOrNull(1) }
@@ -795,13 +901,20 @@ class OpenTvPlayer(
                 RustServiceBridge.callRpc("abortMedia", buildJsonObject { put("exceptToken", token) })
             }
         }
-        return proxyPath ?: (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: url
+        val playable = proxyPath ?: (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: url
+        return ResolvedUrl(playable, isHls, refused = false)
     }
 
-    private fun loadUrl(url: String, resumeMs: Long, isLive: Boolean) {
+    private fun loadUrl(url: String, resumeMs: Long, isLive: Boolean, isHls: Boolean = false) {
         val p = ensurePlayer()
         lastPlaybackUrl = url
-        val item = Media3Item.fromUri(url)
+        // Extension-less playlists (sniffed by Rust via Content-Type / `#EXTM3U`) would otherwise
+        // be probed as progressive media first; an explicit MIME picks the HLS source directly.
+        val item = if (isHls && !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+            Media3Item.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+        } else {
+            Media3Item.fromUri(url)
+        }
         if (!isLive && resumeMs > 5_000L) {
             p.setMediaItem(item, resumeMs)
         } else {
@@ -809,32 +922,6 @@ class OpenTvPlayer(
         }
         p.prepare()
         p.playWhenReady = true
-    }
-
-    /** True when the source server answers a 2-byte range request with a refusal or not at all. */
-    private suspend fun isRefused(source: StreamSource): Boolean {
-        if (!source.url.startsWith("http")) return false
-        val res = RustServiceBridge.callRpc(
-            "pluginFetch",
-            buildJsonObject {
-                put("url", source.url)
-                put("method", "GET")
-                put("maxBytes", 2)
-                put("timeoutMs", 7000)
-                put(
-                    "headers",
-                    buildJsonObject {
-                        source.headers.forEach { (k, v) -> put(k, v) }
-                        put("Range", "bytes=0-1")
-                    },
-                )
-            },
-        )
-        val status = (res["status"] as? JsonPrimitive)?.intOrNull ?: 0
-        val code = (res["code"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        // A LAN/blocked host is NetGuard's call, not the server's: let the normal path report it.
-        if (code == "host_not_allowed") return false
-        return isRefusalStatus(status) || code == "timeout" || code == "network"
     }
 
     private fun failureMessage(errorCode: Int): String = when {
@@ -966,16 +1053,20 @@ class OpenTvPlayer(
         tickJob = scope.launch {
             while (isActive) {
                 val p = exo
+                val hasExtSubs = externalCues.isNotEmpty()
                 if (p != null && (p.isPlaying || p.playbackState == Player.STATE_BUFFERING)) {
+                    val pos = p.currentPosition.coerceAtLeast(0L)
+                    val extLines = if (hasExtSubs) SubtitleSync.cueLinesAt(externalCues, pos - subtitleDelayMs) else null
                     _state.update {
                         it.copy(
-                            positionMs = p.currentPosition.coerceAtLeast(0L),
+                            positionMs = pos,
                             durationMs = p.duration.coerceAtLeast(0L),
                             bufferedMs = p.bufferedPosition.coerceAtLeast(0L),
+                            subtitleCues = extLines ?: it.subtitleCues,
                         )
                     }
                 }
-                delay(500)
+                delay(if (hasExtSubs) 250L else 500L)
             }
         }
     }

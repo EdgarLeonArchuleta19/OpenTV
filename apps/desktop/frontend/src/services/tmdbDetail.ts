@@ -1,5 +1,6 @@
 import type { Episode, MediaItem } from '../types/models';
 import { tmdbListItem } from './sectionContent';
+import { sanitizeEpisode } from './episodeDisplay';
 
 /**
  * Pure mappers for the core's TMDB title answers (no I/O):
@@ -124,7 +125,8 @@ export function mapTmdbEpisodes(
 /** Adds a season's episodes to the list (replacing that season), sorted by season/number. */
 export function mergeSeasonEpisodes(current: Episode[], season: number, episodes: Episode[]): Episode[] {
   if (episodes.length === 0) return current;
-  return [...current.filter((e) => e.season !== season), ...episodes].sort((a, b) =>
+  const safe = episodes.map((e, i) => sanitizeEpisode(e, i));
+  return [...current.filter((e) => e.season !== season), ...safe].sort((a, b) =>
     a.season !== b.season ? a.season - b.season : a.number - b.number,
   );
 }

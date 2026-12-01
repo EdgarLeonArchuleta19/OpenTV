@@ -36,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
@@ -79,8 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.techpoint.opentv.core.model.Episode
+import com.techpoint.opentv.core.model.ResumeTarget
+import androidx.compose.ui.text.font.FontStyle
+import com.techpoint.opentv.ui.components.EpisodeThumb
+import com.techpoint.opentv.core.model.hasOverview
+import com.techpoint.opentv.core.model.displayOverview
+import com.techpoint.opentv.core.model.displayTitle
 import com.techpoint.opentv.core.model.MediaItem
-import com.techpoint.opentv.core.model.PlaybackPrefs
 import com.techpoint.opentv.core.model.TitleDetail
 import com.techpoint.opentv.core.model.WatchProgress
 import com.techpoint.opentv.ui.components.OpenTvImage
@@ -123,10 +127,11 @@ internal fun DetailTvContent(
     hasSourcePlugins: Boolean,
     inMyList: Boolean,
     isFavorite: Boolean,
-    playbackPrefs: PlaybackPrefs,
     playLabel: String,
     /** Saved progress of what "Reanudar" plays (0 = none): thin bar under the label. */
     resumeProgress: Float = 0f,
+    /** Episode "Reanudar" plays: the row starts on it and marks it. */
+    resumeTarget: ResumeTarget? = null,
     onSelectSeason: (Int) -> Unit,
     onPlay: () -> Unit,
     onPickSource: () -> Unit,
@@ -134,7 +139,6 @@ internal fun DetailTvContent(
     onPickEpisodeSource: (Episode) -> Unit,
     onToggleMyList: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onUpdatePlayback: ((PlaybackPrefs) -> PlaybackPrefs) -> Unit,
     onShowToast: (String) -> Unit,
     onOpenPlugins: () -> Unit,
     onOpenRelated: (MediaItem) -> Unit,
@@ -151,7 +155,6 @@ internal fun DetailTvContent(
 
     var showRelated by remember(item.id) { mutableStateOf(false) }
     var seasonMenuOpen by remember(item.id) { mutableStateOf(false) }
-    var langDialogOpen by remember(item.id) { mutableStateOf(false) }
     var pendingFocus by remember { mutableIntStateOf(FOCUS_NONE) }
     var lastEpIndex by remember(item.id) { mutableIntStateOf(0) }
     var lastRelIndex by remember(item.id) { mutableIntStateOf(0) }
@@ -164,9 +167,14 @@ internal fun DetailTvContent(
         runCatching { playFocus.requestFocus() }
     }
 
-    LaunchedEffect(selectedSeason) {
-        lastEpIndex = 0
-        runCatching { epListState.scrollToItem(0) }
+    // The row starts on the resume episode (OK on "Reanudar" still plays it; Down lands on its card).
+    LaunchedEffect(selectedSeason, seasonEpisodes, resumeTarget) {
+        val target = resumeTarget?.episode
+        val idx = if (target != null && target.season == selectedSeason) {
+            seasonEpisodes.indexOfFirst { it.number == target.number }.coerceAtLeast(0)
+        } else 0
+        lastEpIndex = idx
+        runCatching { epListState.scrollToItem(idx) }
     }
 
     LaunchedEffect(pendingFocus, showRelated, seasonMenuOpen) {
@@ -272,7 +280,7 @@ internal fun DetailTvContent(
         }
 
         // Action bar at y=240, same order as PC (`DetailScreen.tsx`):
-        // [▶ Reproducir | ☰ Cambiar fuente] [Idioma y subtítulos] | [♡] [🔖]  (no Descargar on TV).
+        // [▶ Reproducir] [☰ Fuentes] | [♡] [🔖]  (no Descargar on TV).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -281,27 +289,26 @@ internal fun DetailTvContent(
                 .height(46.dp),
         ) {
             if (hasSourcePlugins) {
-                TvSplitPlayButton(
+                TvPlayButton(
                     label = playLabel,
                     progress = resumeProgress,
                     onPlay = onPlay,
-                    onPickSource = onPickSource,
                     playModifier = Modifier.focusRequester(playFocus),
                 )
                 TvGlassButton(
-                    label = "Idioma y subtítulos",
-                    icon = Icons.Rounded.ClosedCaption,
-                    onClick = { langDialogOpen = true },
+                    label = "Cambiar fuentes",
+                    icon = Icons.Rounded.FilterList,
+                    onClick = onPickSource,
                 )
             } else {
                 Text(
-                    text = "Para reproducir, agrega un plugin de fuentes.",
+                    text = "Para reproducir, agrega una fuente.",
                     fontSize = 11.5.sp,
                     color = OpenTvColors.TextMuted,
                     maxLines = 1,
                 )
                 TvActionButton(
-                    label = "Ir a Plugins",
+                    label = "Ir a Fuentes",
                     onClick = onOpenPlugins,
                     modifier = Modifier.focusRequester(playFocus),
                 )
@@ -417,6 +424,7 @@ internal fun DetailTvContent(
                                 TvEpisodeCard(
                                     episode = ep,
                                     progress = epProgress?.progress ?: 0f,
+                                    badge = resumeBadge(resumeTarget, ep),
                                     onPlay = { onPlayEpisode(ep) },
                                     onPickSource = { onPickEpisodeSource(ep) },
                                     modifier = Modifier
@@ -469,16 +477,6 @@ internal fun DetailTvContent(
             } else if (loadingMeta) {
                 Box(Modifier.padding(top = 12.dp)) { TvLoading() }
             }
-        }
-        if (langDialogOpen) {
-            TvLanguageDialog(
-                prefs = playbackPrefs,
-                onUpdate = onUpdatePlayback,
-                onDismiss = {
-                    langDialogOpen = false
-                    onShowToast("Preferencias de audio y subtítulos guardadas")
-                },
-            )
         }
     }
 }
@@ -614,32 +612,27 @@ private fun TvActionButton(
 }
 
 /**
- * Joined split button [▶ Reproducir | ☰ Cambiar fuente]. Modern TV focus: the focused half
- * fills with the accent, the whole group scales 1.05 (graphicsLayer: no layout shift, no ring);
- * unfocused halves are a light translucent surface so the primary still reads as primary.
+ * [▶ Reproducir / Reanudar] (sources have their own "Fuentes" button next to it). Modern TV focus:
+ * fills with the accent and scales 1.05 (graphicsLayer: no layout shift, no ring); unfocused it is
+ * a light translucent surface.
  */
 @Composable
-private fun TvSplitPlayButton(
+private fun TvPlayButton(
     label: String,
     progress: Float = 0f,
     onPlay: () -> Unit,
-    onPickSource: () -> Unit,
     playModifier: Modifier = Modifier,
 ) {
     val ui = LocalOpenTvUi.current
     val playInteraction = remember { MutableInteractionSource() }
     val playFocused by playInteraction.collectIsFocusedAsState()
-    val pickInteraction = remember { MutableInteractionSource() }
-    val pickFocused by pickInteraction.collectIsFocusedAsState()
-    val leftShape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
-    val rightShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
+    val shape = RoundedCornerShape(12.dp)
     val idleFill = OpenTvColors.fg(0.18f)
     val playFg = if (playFocused) ui.accent.onAccent else OpenTvColors.Content
-    val pickFg = if (pickFocused) ui.accent.onAccent else OpenTvColors.Content
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.graphicsLayer {
-            val sc = if (playFocused || pickFocused) 1.05f else 1f
+            val sc = if (playFocused) 1.05f else 1f
             scaleX = sc
             scaleY = sc
         },
@@ -648,7 +641,7 @@ private fun TvSplitPlayButton(
             verticalAlignment = Alignment.CenterVertically,
             modifier = playModifier
                 .height(42.dp)
-                .clip(leftShape)
+                .clip(shape)
                 .background(if (playFocused) ui.accent.color else idleFill)
                 .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)
                 .then(
@@ -670,18 +663,6 @@ private fun TvSplitPlayButton(
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = playFg, modifier = Modifier.size(21.dp))
             Spacer(Modifier.width(7.dp))
             Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = playFg, maxLines = 1)
-        }
-        // 1 dp hairline between the halves.
-        Box(Modifier.width(1.dp).height(42.dp).background(OpenTvColors.fg(0.122f)))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(width = 42.dp, height = 42.dp)
-                .clip(rightShape)
-                .background(if (pickFocused) ui.accent.color else idleFill)
-                .clickable(interactionSource = pickInteraction, indication = null, onClick = onPickSource),
-        ) {
-            Icon(Icons.Rounded.FilterList, contentDescription = "Cambiar fuente", tint = pickFg, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -755,109 +736,6 @@ private fun TvGlassButton(
     }
 }
 
-/** One labelled segmented row of [TvLanguageDialog]. */
-@Composable
-private fun TvLangRow(
-    name: String,
-    options: List<String>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    focusRequester: FocusRequester? = null,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = name,
-            fontSize = tsp(12.5f),
-            fontWeight = FontWeight.Medium,
-            color = SetColors.Text70,
-            modifier = Modifier.weight(1f),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(SetColors.SegTrack)
-                .padding(1.dp),
-        ) {
-            options.forEachIndexed { idx, label ->
-                SetSegButton(
-                    label = label,
-                    selected = idx == selected,
-                    onClick = { onSelect(idx) },
-                    modifier = if (focusRequester != null && idx == selected.coerceAtLeast(0)) {
-                        Modifier.focusRequester(focusRequester)
-                    } else Modifier,
-                )
-            }
-        }
-    }
-}
-
-/**
- * PC "Audio y subtítulos" dialog: preferred audio, subtitles on/off, subtitle language and size.
- * Saves straight into the playback preferences (same values as Ajustes → Reproducción).
- * Back or "Listo" closes it; focus starts on the selected audio language.
- */
-@Composable
-private fun TvLanguageDialog(
-    prefs: PlaybackPrefs,
-    onUpdate: ((PlaybackPrefs) -> PlaybackPrefs) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val firstFocus = remember { FocusRequester() }
-    val langs = listOf("es", "pt", "en")
-    val langLabels = listOf("Español", "Portugués", "Inglés")
-    val sizes = listOf(16f, 20f, 25f)
-    LaunchedEffect(Unit) {
-        repeat(2) { withFrameNanos { } }
-        runCatching { firstFocus.requestFocus() }
-    }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .width(540.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (OpenTvColors.isLight) OpenTvColors.Sheet else Color(0xFF141418))
-                .border(1.dp, OpenTvColors.fg(0.102f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 26.dp, vertical = 22.dp),
-        ) {
-            Text("Audio y subtítulos", fontSize = tsp(20f), fontWeight = FontWeight.Bold, color = OpenTvColors.Content)
-            TvLangRow(
-                name = "Audio preferido",
-                options = langLabels,
-                selected = langs.indexOf(prefs.preferredAudioLang).coerceAtLeast(0),
-                onSelect = { i -> onUpdate { it.copy(preferredAudioLang = langs[i]) } },
-                focusRequester = firstFocus,
-            )
-            TvLangRow(
-                name = "Subtítulos",
-                options = listOf("No", "Sí"),
-                selected = if (prefs.subtitlesEnabled) 1 else 0,
-                onSelect = { i -> onUpdate { it.copy(subtitlesEnabled = i == 1) } },
-            )
-            TvLangRow(
-                name = "Idioma de subtítulos",
-                options = langLabels,
-                selected = langs.indexOf(prefs.subtitleStyle.preferredLang).coerceAtLeast(0),
-                onSelect = { i -> onUpdate { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(preferredLang = langs[i])) } },
-            )
-            TvLangRow(
-                name = "Tamaño",
-                options = listOf("Pequeño", "Normal", "Grande"),
-                selected = sizes.indexOf(prefs.subtitleStyle.sizeSp),
-                onSelect = { i -> onUpdate { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(sizeSp = sizes[i])) } },
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-                TvActionButton(label = "Listo", onClick = onDismiss)
-            }
-        }
-    }
-}
-
 /** v1 TV season button: 34dp tall, radius 9, white 13%; focused = white with dark text. */
 @Composable
 private fun TvSeasonButton(
@@ -901,6 +779,7 @@ private fun TvSeasonButton(
 private fun TvEpisodeCard(
     episode: Episode,
     progress: Float,
+    badge: String = "",
     onPlay: () -> Unit,
     onPickSource: () -> Unit,
     modifier: Modifier = Modifier,
@@ -929,12 +808,13 @@ private fun TvEpisodeCard(
                 .clip(TvThumbShape)
                 .background(OpenTvColors.Ink800),
         ) {
-            OpenTvImage(
+            EpisodeThumb(
                 url = episode.thumbnail,
-                contentDescription = null,
+                label = "T${episode.season} · E${episode.number}",
                 targetWidthPx = 400,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (badge.isNotEmpty()) ResumeBadge(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
             if (focused) {
                 // Frame drawn above the image.
                 Box(Modifier.fillMaxSize().border(2.dp, OpenTvColors.Content, TvThumbShape))
@@ -958,23 +838,22 @@ private fun TvEpisodeCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "${episode.number}. ${episode.title}",
+            text = "${episode.number}. ${episode.displayTitle}",
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.851f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (episode.overview.isNotBlank()) {
-            Text(
-                text = episode.overview,
-                fontSize = 9.sp,
-                lineHeight = 12.sp,
-                color = OpenTvColors.TextMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = episode.displayOverview,
+            fontSize = 9.sp,
+            lineHeight = 12.sp,
+            fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
+            color = OpenTvColors.TextMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1020,23 +899,22 @@ private fun TvLiteEpisodeCard(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Text(
-                text = episode.title,
+                text = episode.displayTitle,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.902f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (episode.overview.isNotBlank()) {
-                Text(
-                    text = episode.overview,
-                    fontSize = 9.5.sp,
-                    lineHeight = 12.5.sp,
-                    color = OpenTvColors.TextMuted,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = episode.displayOverview,
+                fontSize = 9.5.sp,
+                lineHeight = 12.5.sp,
+                fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
+                color = OpenTvColors.TextMuted,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (progress > 0.02f) {
             Box(

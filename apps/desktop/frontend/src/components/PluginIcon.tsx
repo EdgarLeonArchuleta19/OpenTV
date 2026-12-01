@@ -44,7 +44,7 @@ interface PluginIconProps {
   name: string;
   url?: string;
   logo?: string;
-  kind?: 'stremio' | 'kino-js' | 'm3u';
+  kind?: 'stremio' | 'kino-js' | 'm3u' | 'live-web';
   category?: string;
   hasStream?: boolean;
   hasCatalog?: boolean;
@@ -90,7 +90,7 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
       return;
     }
     // Auto-discover official logo from manifest.json / kino-plugin.json once per session
-    if (!url || kind === 'm3u' || id === 'default_kitsu' || id === 'default_cinemeta') return;
+    if (!url || kind === 'm3u' || kind === 'live-web' || id === 'default_kitsu' || id === 'default_cinemeta') return;
     if (!/(?:manifest|kino-plugin)\.json/i.test(url)) return;
     const cached = readLogoCache();
     if (Object.prototype.hasOwnProperty.call(cached, url)) {
@@ -332,7 +332,7 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
   }
 
   // 13. Cine y Series 24/7 / Catalogs (amber-crimson film badge)
-  if (category === 'cine' || category === 'catalogos' || key.includes('movies_iptv') || hasCatalog) {
+  if (category === 'cine' || category === 'catalogos' || hasCatalog) {
     return (
       <div
         style={{ background: 'linear-gradient(135deg, #d97706 0%, #b91c1c 100%)' }}
@@ -377,8 +377,8 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
     );
   }
 
-  // 16. Generic M3U TV list
-  if (kind === 'm3u' || category === 'gratis') {
+  // 16. Generic M3U TV list / pasted live page
+  if (kind === 'm3u' || kind === 'live-web' || category === 'gratis') {
     return (
       <div
         style={{ background: 'linear-gradient(135deg, #0284c7 0%, #4f46e5 100%)' }}

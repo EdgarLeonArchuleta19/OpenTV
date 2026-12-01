@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seedBuiltinPlugins } from './catalogs';
 import {
   autoPickReady,
+  detectSubtitleLangs,
   directWaitMs,
   enrichSource,
   isBadRelease,
@@ -13,8 +14,39 @@ import {
   recordSourceHealth,
   resetSourceHealth,
   splitTorrentQuality,
+  subtitleLangsLabel,
   torrentRaceAlternatives,
+  forTitle,
+  rawSourceText,
+  sourceDisplayText,
+  rowSubtitleLangs,
 } from './sourceRanker';
+
+describe('subtitle languages announced by the release name', () => {
+  it('reads Latino, Spanish, English and multi subtitle tags', () => {
+    expect(detectSubtitleLangs('Movie.2023.1080p.WEB-DL.Sub.Latino.mkv')).toEqual(['latino']);
+    expect(detectSubtitleLangs('Serie S01E02 [Subs Esp + Eng]')).toEqual(['es', 'en']);
+    expect(detectSubtitleLangs('Pelicula (VOSE) 720p')).toEqual(['es']);
+    expect(detectSubtitleLangs('Movie 2160p MULTi-SUBS HEVC')).toEqual(['multi']);
+    expect(detectSubtitleLangs('Anime - 05 [1080p] ESub')).toEqual(['en']);
+    expect(detectSubtitleLangs('Película subtitulada en español latino')).toEqual(['latino']);
+    expect(detectSubtitleLangs('Sub en español')).toEqual(['es']);
+  });
+
+  it('ignores names that only describe the audio', () => {
+    expect(detectSubtitleLangs('Movie 1080p Latino Dual Audio')).toEqual([]);
+    expect(detectSubtitleLangs('Movie.English.1080p')).toEqual([]);
+  });
+
+  it('never takes a subtitle tag for an audio language', () => {
+    const src = enrichSource({ id: 'a', addonId: 'x', addonName: 'X', title: 'Movie 1080p English Sub Latino' });
+    expect(src.subLangs).toEqual(['latino']);
+    expect(src.langs).not.toContain('latino');
+    expect(src.langs).toContain('en');
+    expect(src.hasSubsEs).toBe(true);
+    expect(subtitleLangsLabel(src)).toBe('Latino');
+  });
+});
 import type { PlaybackEnv } from './deviceProfile';
 import type { SourcePrefs } from '../types/models';
 
@@ -245,7 +277,9 @@ describe('sourceRanker', () => {
     const subs = enrichSource({ id: '2', addonId: 't', addonName: 'T', title: 'Movie 720p English VOSE', infoHash: 'i' });
     const orig = enrichSource({ id: '3', addonId: 'j', addonName: 'J', title: 'Server 1', url: 'https://x.example/a.m3u8' });
     expect(plainLanguageLabel(lat)).toBe('Latino + Inglés');
-    expect(plainLanguageLabel(subs)).toBe('Subtitulado');
+    // Audio stays visible; the Spanish subtitles show in the row's subtitle chip.
+    expect(plainLanguageLabel(subs)).toBe('Inglés');
+    expect(subtitleLangsLabel(subs)).toBe('Español');
     expect(plainLanguageLabel(orig)).toBe('Idioma original');
     expect(qualityLabel(orig)).toBe('Auto');
     const opts = pickerFilterOptions([lat, subs, orig]);
@@ -303,5 +337,124 @@ describe('sourceRanker', () => {
       expect(rankSources([a, b, c], prefs, false, FAST_PC).map((s) => s.id)).toEqual(['b', 'c', 'a']);
       resetSourceHealth();
     });
+  });
+});
+
+describe('rowSubtitleLangs', () => {
+  it('joins the release-name languages with the external ones, best first', () => {
+    expect(rowSubtitleLangs(['en'], ['latino'])).toEqual(['latino', 'en']);
+    expect(rowSubtitleLangs(['multi'], ['es', 'en'])).toEqual(['es', 'en', 'multi']);
+    expect(rowSubtitleLangs(undefined, null)).toEqual([]);
+    expect(rowSubtitleLangs([], [])).toEqual([]);
+  });
+});
+
+describe('flag languages by role (real Fool Night releases)', () => {
+  it('Torrentio: a long flag list next to "Multi Subs" is subtitles, not Latino audio', () => {
+    const s = enrichSource({
+      id: 'e', addonId: 't', addonName: 'Torrentio', name: 'Torrentio\n1080p', infoHash: 'h',
+      title: '[Erai-raws] Fool Night - 01 ~ 12 [1080p NF WEB-DL HEVC EAC3][MultiSub] [BATCH]\n👤 455 💾 401.44 MB ⚙️ EXT\nMulti Subs / 🇬🇧 / 🇷🇺 / 🇲🇽 / 🇪🇸 / 🇧🇷',
+    });
+    expect(s.langs).toEqual([]);
+    expect(plainLanguageLabel(s)).toBe('Idioma original');
+    expect(subtitleLangsLabel(s)).toBe('Latino · Español · Inglés');
+  });
+
+  it('TorrentClaw: 🔊 flags are audio, 💬 flags are subtitles, 🌐 is not a language', () => {
+    const s = enrichSource({
+      id: 'c', addonId: 'c', addonName: 'TorrentClaw', name: '🌐 1080p', infoHash: 'i',
+      title: '🔵 60/100 · 👤 94\n🔊 eac3 · 5.1 · 🇺🇸🇯🇵\n💬 🇸🇦🇨🇿🇩🇰🇩🇪 +26\n💾 1.1 GB',
+    });
+    expect(s.langs).toEqual(['en', 'ja']);
+    expect(s.isMulti).toBe(false);
+    expect(subtitleLangsLabel(s)).toBe('Varios idiomas');
+  });
+
+  it('a short bare flag list is still the audio (Spanish dub release)', () => {
+    const s = enrichSource({
+      id: 'p', addonId: 'p', addonName: 'Peerflix', name: 'Peerflix 1080p', infoHash: 'j',
+      title: 'Fool Night [HDTV 1080p][Cap.101]\n🇪🇸 🇯🇵\n👤 17 💾 501.38 MB',
+    });
+    expect(plainLanguageLabel(s)).toBe('Castellano + Japonés');
+    expect(s.subLangs).toEqual([]);
+  });
+});
+
+describe('torrent race keeps the promised language and subtitles', () => {
+  const t = (id: string, title: string) =>
+    enrichSource({ id, addonId: 't', addonName: 'T', infoHash: `${id}${'0'.repeat(39)}`, title: `${title}\n👤 50` });
+
+  it('never races a subtitled release against one without those subtitles', () => {
+    const chosen = t('a', 'Fool Night S01E01 1080p NF WEB-DL\nMulti Subs / 🇬🇧 / 🇲🇽 / 🇪🇸 / 🇷🇺');
+    const noSubs = t('b', 'Fool Night S01E01 1080p HEVC x265-MeGusta');
+    const withSubs = t('c', '[Erai-raws] Fool Night - 01 [1080p][MultiSub]\nMulti Subs / 🇬🇧 / 🇲🇽 / 🇪🇸 / 🇫🇷');
+    expect(torrentRaceAlternatives(chosen, [chosen, noSubs, withSubs], 3).map((s) => s.id)).toEqual(['c']);
+  });
+
+  it('original audio never races a dubbed release', () => {
+    const chosen = t('a', 'Fool Night S01E01 1080p WEB H264-SUGOI');
+    const rus = t('b', 'Fool Night - 01 [1080p][Rus]');
+    const orig = t('c', 'Fool Night S01E01 1080p HEVC x265-MeGusta');
+    expect(torrentRaceAlternatives(chosen, [chosen, rus, orig], 3).map((s) => s.id)).toEqual(['c']);
+  });
+});
+
+describe('anime ranking (owner rule)', () => {
+  const prefs = { langs: ['latino', 'castellano'], quality: 'auto', exclude: [], minSeeds: 0, maxMovieGb: 0, maxEpisodeGb: 0, autoPlay: true, subsFrom: 'file' } as const;
+  const env = { measuredMbps: 50, apiMbps: 0 } as never;
+  const t = (id: string, title: string) => ({ id, addonId: 't', addonName: 'T', infoHash: `${id}${'0'.repeat(39)}`, title: `${title}\n👤 200 💾 1.1 GB` });
+  const sources = [
+    t('lat', 'Frieren - 01 1080p WEB-DL Latino'),
+    t('ensub', 'Frieren - 01 1080p WEB-DL [Eng Sub]'),
+    t('essub', '[Erai-raws] Frieren - 01 [1080p][MultiSub]\nMulti Subs / 🇬🇧 / 🇲🇽 / 🇪🇸 / 🇷🇺'),
+    t('raw', 'Frieren - 01 1080p WEB-DL'),
+  ];
+
+  it('prefers original audio with Spanish subtitles, then English subtitles, then a Latino dub', () => {
+    const ranked = rankSources(sources, { ...prefs, anime: true } as never, true, env, 24);
+    expect(ranked.map((s) => s.id)).toEqual(['essub', 'ensub', 'lat', 'raw']);
+  });
+
+  it('only anime titles use that order', () => {
+    expect(forTitle(prefs as never, { isAnime: true }).anime).toBe(true);
+    expect(forTitle(prefs as never, { id: 'kitsu:123' }).anime).toBe(true);
+    expect(forTitle(prefs as never, { type: 'series', id: 'tt1' }).anime).toBeUndefined();
+    const ranked = rankSources(sources, prefs as never, true, env, 24);
+    expect(ranked[0].id).toBe('lat');
+  });
+});
+
+describe('rawSourceText', () => {
+  it('shows the plugin text as sent, one line each, without repeats', () => {
+    expect(
+      rawSourceText({
+        name: 'Torrentio\n1080p',
+        title: 'Fool Night S01E01 1080p WEB H264-SUGOI\n👤 103 💾 1.1 GB ⚙️ EZTV',
+        filename: 'Fool Night S01E01 1080p WEB H264-SUGOI',
+      }),
+    ).toBe('Torrentio\n1080p\nFool Night S01E01 1080p WEB H264-SUGOI\n👤 103 💾 1.1 GB ⚙️ EZTV');
+  });
+});
+
+describe('sourceDisplayText', () => {
+  it('puts the file name first and joins short labels', () => {
+    const t = sourceDisplayText({
+      name: 'Torrentio\n1080p',
+      title: '[Erai-raws] Fool Night - 01 ~ 12 [1080p NF WEB-DL HEVC EAC3][MultiSub] [BATCH]\n👤 455 💾 401.44 MB ⚙️ EXT\nMulti Subs / 🇬🇧 / 🇲🇽',
+      filename: '[Erai-raws] Fool Night - 01 [1080p NF WEB-DL HEVC EAC3][MultiSub][23DA25A3].mkv',
+    });
+    expect(t.main).toBe('[Erai-raws] Fool Night - 01 [1080p NF WEB-DL HEVC EAC3][MultiSub][23DA25A3].mkv');
+    expect(t.details).toEqual([
+      'Torrentio · 1080p',
+      '[Erai-raws] Fool Night - 01 ~ 12 [1080p NF WEB-DL HEVC EAC3][MultiSub] [BATCH]',
+      '👤 455 💾 401.44 MB ⚙️ EXT',
+      'Multi Subs / 🇬🇧 / 🇲🇽',
+    ]);
+  });
+
+  it('uses the first release line when there is no file name', () => {
+    const t = sourceDisplayText({ name: '🌐 1080p', title: 'Fool Night S01E01 1080p WEB H264-SUGOI\n👤 103', filename: '' });
+    expect(t.main).toBe('Fool Night S01E01 1080p WEB H264-SUGOI');
+    expect(t.details).toEqual(['🌐 1080p · 👤 103']);
   });
 });

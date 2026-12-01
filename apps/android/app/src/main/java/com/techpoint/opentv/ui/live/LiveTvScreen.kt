@@ -87,6 +87,7 @@ import com.techpoint.opentv.core.live.EpgPlaceholder
 import com.techpoint.opentv.core.live.LiveTvRepository
 import com.techpoint.opentv.core.model.EpgNowNext
 import com.techpoint.opentv.core.model.EpgProgram
+import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.LiveChannel
 import com.techpoint.opentv.core.model.M3uPlaylist
 import com.techpoint.opentv.player.OpenTvPlayer
@@ -130,6 +131,7 @@ fun LiveTvScreen(
     liveRepo: LiveTvRepository,
     player: OpenTvPlayer,
     playlists: List<M3uPlaylist>,
+    plugins: List<InstalledPlugin>,
     favoriteUrls: List<String>,
     recentChannels: List<LiveChannel>,
     onToggleFavorite: (String) -> Unit,
@@ -210,7 +212,7 @@ fun LiveTvScreen(
     fun reloadLists() {
         scope.launch {
             loading = true
-            val (loaded, urls) = liveRepo.loadChannels(playlists)
+            val (loaded, urls) = liveRepo.loadChannels(playlists, plugins)
             channels = loaded
             epgUrls = urls
             loading = false
@@ -228,7 +230,7 @@ fun LiveTvScreen(
         }
     }
 
-    LaunchedEffect(playlists) { reloadLists() }
+    LaunchedEffect(playlists, plugins) { reloadLists() }
     LaunchedEffect(fullscreen) {
         onFullscreenChanged(fullscreen)
         if (fullscreen) {
@@ -560,10 +562,10 @@ fun LiveTvScreen(
                 Icon(Icons.Rounded.LiveTv, null, tint = OpenTvColors.TextMuted, modifier = Modifier.size(48.dp))
                 Text("Sin listas de TV en vivo", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Agrega listas M3U desde Plugins → Comunidad (Pluto TV, Plex, TDTChannels…) o pega tu propio enlace.",
+                    "Agrega listas M3U desde Fuentes → Comunidad (Pluto TV, Plex, TDTChannels…) o pega tu propio enlace.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OpenTvPrimaryButton("Ir a Plugins", onClick = onOpenPlugins)
+                OpenTvPrimaryButton("Ir a Fuentes", onClick = onOpenPlugins)
             }
         }
         return

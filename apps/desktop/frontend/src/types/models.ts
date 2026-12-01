@@ -60,6 +60,11 @@ export interface StreamSource {
   isOriginal: boolean;
   isMulti: boolean;
   hasSubsEs: boolean;
+  /**
+   * Subtitle languages the release name announces ('latino' | 'es' | 'en' | 'multi'), in that
+   * order. Only what the name says: a file can still carry tracks it does not mention.
+   */
+  subLangs?: string[];
   isCam: boolean;
   isHevc: boolean;
   isTenBit: boolean;
@@ -86,6 +91,13 @@ export interface ExternalSubtitle {
   source: string;
   /** Where it comes from; drives the list order (see `orderSubtitles`). */
   origin?: SubtitleOrigin;
+  /**
+   * Embedded track of a source that cannot be read end to end in time (torrent): the core
+   * extracts it in time windows (`?start=&dur=`) around the playback position.
+   */
+  windowed?: boolean;
+  /** Embedded bitmap track (PGS / VobSub) index: shown by burning it into the video. */
+  burnIndex?: number;
 }
 
 export type SubtitleOrigin = 'embedded' | 'local' | 'opensubtitles' | 'plugin' | 'subdl' | 'subtitlecat';
@@ -104,7 +116,7 @@ export interface InstalledPlugin {
   name: string;
   url: string;
   baseUrl: string;
-  kind: 'stremio' | 'kino-js';
+  kind: 'stremio' | 'kino-js' | 'live-web';
   description: string;
   logo: string;
   version: string;
@@ -115,6 +127,8 @@ export interface InstalledPlugin {
   hasStream: boolean;
   hasSubtitles: boolean;
   hasMeta: boolean;
+  /** Plugin provides current live broadcasts (`kino-plugin.json` capability `live`, or pasted web page). */
+  hasLive?: boolean;
   types: string[];
   catalogs: PluginCatalogDef[];
   rawRepoBase?: string;
@@ -154,6 +168,22 @@ export interface LiveChannel {
   playlistId: string;
   /** The playlist was allowed on the home network: its guide may be too. */
   allowLan?: boolean;
+  /** Headers the stream needs (Referer, Origin, User-Agent...); proxied by the core. */
+  headers?: Record<string, string>;
+}
+
+/** One channel returned by a `live()` export of a sandboxed JS plugin. */
+export interface PluginLiveChannel {
+  name: string;
+  url: string;
+  logo?: string;
+  group?: string;
+  tvgId?: string;
+  tvgName?: string;
+  epgUrl?: string;
+  userAgent?: string;
+  referrer?: string;
+  headers?: Record<string, string>;
 }
 
 export interface EpgProgram {
@@ -188,6 +218,12 @@ export interface WatchProgress {
   positionMs: number;
   durationMs: number;
   updatedAt: number;
+  /** Episode after this one, saved with the progress so "Seguir viendo" can offer it. */
+  nextSeason?: number;
+  nextEpisode?: number;
+  nextEpisodeTitle?: string;
+  /** Display only: a "Seguir viendo" card for the episode after a finished one. */
+  upNext?: boolean;
 }
 
 export interface SourcePrefs {
@@ -199,6 +235,8 @@ export interface SourcePrefs {
   maxEpisodeGb: number;
   autoPlay: boolean;
   subsFrom: 'file' | 'addons' | 'fileOnly' | 'addonsOnly';
+  /** Runtime only, never saved: rank for an anime title (see `forTitle` in sourceRanker.ts). */
+  anime?: boolean;
 }
 
 export interface AccentDef {
@@ -219,7 +257,11 @@ export interface AppearancePrefs {
   liteMode: boolean;
 }
 
+/** Look of the subtitles: `cine` (default, shadow without box), box, outline or yellow. */
+export type SubtitlePreset = 'cine' | 'clasico' | 'contorno' | 'amarillo';
+
 export interface SubtitleStylePrefs {
+  preset?: SubtitlePreset;
   sizePx: number;
   color: string;
   bgAlpha: number;
@@ -230,6 +272,8 @@ export interface PlaybackPrefs {
   autoNextEpisode: boolean;
   /** Skip the opening automatically when real timestamps exist (chapters / AniSkip / IntroDB). Off by default. */
   autoSkipIntro?: boolean;
+  /** Dynamic-range compression + dialogue boost for late-night viewing ("Modo Noche"). */
+  nightMode?: boolean;
   screenFormat: 'contain' | 'cover' | '16-9' | '4-3';
   preferredAudio: 'es' | 'pt' | 'en';
   subtitlesEnabled: boolean;

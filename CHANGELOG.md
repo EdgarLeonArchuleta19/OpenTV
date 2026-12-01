@@ -1,5 +1,22 @@
 # Cambios
 
+## 2.1.0 — Catálogo dinámico, mejoras del reproductor y filtros de búsqueda (2026-11-30)
+
+### Catálogo y Seguir viendo (PC, Android y TV)
+- **Nuevos episodios en Seguir viendo:** los capítulos recién estrenados de tus series y anime seguidos aparecen al principio de "Seguir viendo" con la etiqueta **Nuevo**, sin filas extra ni duplicados.
+- **Filas con rotación cada 3 días:** las filas principales de arriba se mantienen fijas y las 2 filas de abajo rotan cada 3 días con más categorías (Joyas ocultas, Clásicas de los 90, Nostalgia de los 2000, Doramas, Documentales, Docuseries, Fantasía, Bélicas, Romance y Misterio anime, entre otras).
+- **Buscador con filtros:** ahora puedes filtrar resultados por duración (≤ 90 min, ≤ 2 h, Miniseries) y por género tanto en PC como en Android y TV.
+- **Quizás te guste en Anime:** corregido para que siempre muestre títulos relacionados.
+
+### Reproductor (PC, Android y TV)
+- **Sincronización de subtítulos en 1 toque:** botón "El diálogo sonó ahora" para ajustar el desfase al instante.
+- **Modo noche (voces claras):** compresor de audio para escuchar diálogos más claros sin sobresaltos de volumen, ubicado dentro del panel de Audio/Opciones.
+- **Precarga del siguiente episodio:** empieza a buscar fuentes 2 minutos antes del final para pasar al siguiente capítulo más rápido.
+
+### Fuentes y TV en vivo (PC, Android y TV)
+- **Listas de TV activables/desactivables:** ahora puedes encender o apagar cada fuente de TV en vivo sin borrarla.
+- **Interfaz más clara:** todos los textos ahora usan "Fuentes" y el selector en la ficha dice "Cambiar fuentes".
+
 ## 2.0.2 — PC: OpenTV en los controles multimedia de Windows (2026-11-25)
 
 - PC: el recuadro de controles multimedia de Windows (el que sale al subir el volumen) ahora muestra el título, "OpenTV" y la carátula, y la app aparece como `opentv.localhost` en lugar de `tauri.localhost`.

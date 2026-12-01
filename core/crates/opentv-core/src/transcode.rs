@@ -21,10 +21,15 @@ use crate::netguard;
 use crate::proxy::ProxyStore;
 
 const MAX_COMPAT_SESSIONS: usize = 12;
-const MAX_SUB_CACHE: usize = 32;
+const MAX_SUB_CACHE: usize = 64;
 const MAX_SUB_BYTES: usize = 4 * 1024 * 1024;
 const PROBE_TIMEOUT_SECS: u64 = 12;
 const SUB_EXTRACT_TIMEOUT_SECS: u64 = 25;
+/// A windowed extraction reads only the stretch around the playback position, but on a
+/// torrent those pieces may still be downloading, so it gets more time.
+const SUB_WINDOW_TIMEOUT_SECS: u64 = 90;
+/// Longest window a single request may ask for (seconds of media).
+const SUB_WINDOW_MAX_SECS: f64 = 900.0;
 
 /// Protocols FFmpeg may open. Every FFmpeg input is a loopback URL served by this
 /// service (`/media`, `/hls`, `/t`, `/d`, `/local`): remote sources are always routed
@@ -58,6 +63,10 @@ pub struct SubtitleTrackInfo {
     pub label: String,
     #[serde(rename = "textBased")]
     pub text_based: bool,
+    /// Bitmap track (PGS / VobSub / DVB): cannot become WebVTT, only be burned into the
+    /// video by the compat relay (`burn=` on `/compat/`).
+    #[serde(rename = "imageBased", default)]
+    pub image_based: bool,
 }
 
 /// Container chapter (MKV/MP4), e.g. "Opening" / "Ending" — used for intro/credits skipping.
@@ -311,6 +320,12 @@ fn is_browser_safe_container(container: &str) -> bool {
     c.contains("mp4") || c.contains("mov") || c.contains("m4a") || c.contains("hls")
 }
 
+/// Bitmap subtitle codecs FFmpeg can decode and overlay (`sub2video`).
+fn is_image_subtitle_codec(codec: &str) -> bool {
+    let c = codec.to_ascii_lowercase();
+    c.starts_with("hdmv_pgs") || c.starts_with("pgs") || c.starts_with("dvd_sub") || c.starts_with("dvb_sub") || c == "xsub"
+}
+
 fn is_text_subtitle_codec(codec: &str) -> bool {
     matches!(
         codec.to_ascii_lowercase().as_str(),
@@ -427,6 +442,7 @@ pub fn parse_ffmpeg_probe(stderr: &str) -> ProbeResult {
                     let idx = subtitle_tracks.len();
                     let lang_name = lang_display_es(&lang);
                     let text_based = is_text_subtitle_codec(&codec);
+                    let image_based = !text_based && is_image_subtitle_codec(&codec);
                     let label = build_track_label(&lang_name, "", "", "", idx + 1, "Subtítulo");
                     subtitle_tracks.push(SubtitleTrackInfo {
                         index: idx,
@@ -435,6 +451,7 @@ pub fn parse_ffmpeg_probe(stderr: &str) -> ProbeResult {
                         title: String::new(),
                         label,
                         text_based,
+                        image_based,
                     });
                     last = LastTrack::Subtitle(idx);
                 }
@@ -578,6 +595,23 @@ impl MediaCompatEngine {
 
     pub fn available(&self) -> bool {
         self.ffmpeg_path.is_some()
+    }
+
+    /// Runs the one-time encoder probe in the background a few seconds after start,
+    /// so the first HEVC/DTS play does not wait for up to three serial FFmpeg probes.
+    /// Desktop only: no-op without FFmpeg or outside a Tokio runtime.
+    pub fn warm_hw_encoder_later(&self, delay: Duration) {
+        if self.ffmpeg_path.is_none() {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let engine = self.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = engine.hw_encoder().await;
+        });
     }
 
     /// Probes the GPU once per session (NVIDIA NVENC → Intel QSV → AMD AMF → libx264).
@@ -760,6 +794,7 @@ impl MediaCompatEngine {
         start_sec: f64,
         audio: usize,
         mode: &str,
+        burn: Option<usize>,
     ) -> Response {
         let Some(ref ffmpeg) = self.ffmpeg_path else {
             return Response::builder()
@@ -784,7 +819,8 @@ impl MediaCompatEngine {
         // Only one active FFmpeg relay stream at a time so seeks never pile up processes.
         self.stop().await;
 
-        let video_copy = mode == "copy" || mode == "videoCopy";
+        // Burning a bitmap subtitle redraws every frame, so it always re-encodes.
+        let video_copy = burn.is_none() && (mode == "copy" || mode == "videoCopy");
         let hw = if video_copy {
             "copy".to_string()
         } else {
@@ -803,11 +839,24 @@ impl MediaCompatEngine {
         args.extend([
             "-i".into(),
             url.as_str().to_string(),
-            "-map".into(),
-            "0:v:0".into(),
-            "-map".into(),
-            format!("0:a:{audio}?"),
         ]);
+        if let Some(sub) = burn {
+            // Bitmap subtitle (PGS / VobSub) drawn over the video. Its canvas is scaled to the
+            // video width keeping its own aspect; a taller canvas (1080p Blu-ray subtitles over
+            // a cropped 1920x800 encode) is bottom-aligned, where the dialogue lines sit.
+            args.extend([
+                "-filter_complex".into(),
+                format!(
+                    "[0:s:{sub}][0:v:0]scale2ref=w=main_w:h=trunc(main_w*ih/iw/2)*2[sub][vid];\
+                     [vid][sub]overlay=x=(W-w)/2:y='if(gt(h,H),H-h,(H-h)/2)':eof_action=pass,format=yuv420p[v]"
+                ),
+                "-map".into(),
+                "[v]".into(),
+            ]);
+        } else {
+            args.extend(["-map".into(), "0:v:0".into()]);
+        }
+        args.extend(["-map".into(), format!("0:a:{audio}?")]);
 
         if video_copy {
             args.extend(["-c:v".into(), "copy".into()]);
@@ -968,10 +1017,15 @@ impl MediaCompatEngine {
     }
 
     /// Extracts an embedded text subtitle track (`0:s:{sub_idx}`) directly to WebVTT.
-    pub async fn serve_subtitle(&self, token: &str, sub_idx: usize) -> Response {
+    ///
+    /// Without `window` the whole file is read (fine for fast HTTP and local files). With
+    /// `window = (start, dur)` only that stretch is read and the cues keep their absolute
+    /// times (`-copyts`): in an MKV the subtitle packets are spread over the whole file, so a
+    /// torrent can only serve them piece by piece around the playback position.
+    pub async fn serve_subtitle(&self, token: &str, sub_idx: usize, window: Option<(f64, f64)>) -> Response {
         let cors = |b: axum::http::response::Builder| {
             b.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Type, Content-Length")
+                .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Type, Content-Length, X-OpenTV-Partial")
         };
         let Some(ref ffmpeg) = self.ffmpeg_path else {
             return cors(Response::builder())
@@ -979,7 +1033,11 @@ impl MediaCompatEngine {
                 .body(Body::from("FFmpeg no disponible"))
                 .unwrap();
         };
-        let cache_key = format!("{token}:{sub_idx}");
+        let window = window.map(|(start, dur)| (start.max(0.0).floor(), dur.min(SUB_WINDOW_MAX_SECS).ceil()));
+        let cache_key = match window {
+            Some((start, dur)) => format!("{token}:{sub_idx}:{start}:{dur}"),
+            None => format!("{token}:{sub_idx}"),
+        };
         if let Some(cached) = self.sub_cache.read().await.get(&cache_key).cloned() {
             return cors(Response::builder())
                 .status(StatusCode::OK)
@@ -1004,11 +1062,22 @@ impl MediaCompatEngine {
         };
         let mut args: Vec<String> = Vec::new();
         push_input_args(&mut args, &url, &sess.headers);
+        if let Some((start, _)) = window {
+            // Input seek (from the nearest index point), keeping the source timestamps so the
+            // cues line up with the absolute playback position.
+            args.extend(["-ss".into(), format!("{start:.0}"), "-copyts".into()]);
+        }
         args.extend([
             "-i".into(),
             url.as_str().to_string(),
             "-map".into(),
             format!("0:s:{sub_idx}"),
+        ]);
+        if let Some((start, dur)) = window {
+            // Output `-to` (an input `-t` does not bound a lone subtitle stream with -copyts).
+            args.extend(["-to".into(), format!("{:.0}", start + dur)]);
+        }
+        args.extend([
             "-c:s".into(),
             "webvtt".into(),
             "-f".into(),
@@ -1016,20 +1085,64 @@ impl MediaCompatEngine {
             "pipe:1".into(),
         ]);
 
-        let extracted = tokio::time::timeout(
-            Duration::from_secs(SUB_EXTRACT_TIMEOUT_SECS),
-            configure_cmd(ffmpeg)
-                .args(&args)
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output(),
-        )
+        let limit = Duration::from_secs(if window.is_some() { SUB_WINDOW_TIMEOUT_SECS } else { SUB_EXTRACT_TIMEOUT_SECS });
+        let Ok(mut child) = configure_cmd(ffmpeg)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return cors(Response::builder())
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::from("No se pudo extraer el subtítulo incrustado"))
+                .unwrap();
+        };
+        let mut stdout = child.stdout.take();
+        let mut buf: Vec<u8> = Vec::new();
+        let read = tokio::time::timeout(limit, async {
+            match stdout.as_mut() {
+                Some(out) => out.take(MAX_SUB_BYTES as u64 + 1).read_to_end(&mut buf).await.is_ok(),
+                None => false,
+            }
+        })
         .await;
+        drop(stdout);
 
-        match extracted {
-            Ok(Ok(out)) if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= MAX_SUB_BYTES => {
-                let data = out.stdout;
-                {
+        // `Some(complete)`: data worth serving; `complete` = safe to cache.
+        let outcome: Option<bool> = match read {
+            Ok(true) => {
+                let ok = matches!(
+                    tokio::time::timeout(Duration::from_secs(5), child.wait()).await,
+                    Ok(Ok(st)) if st.success()
+                );
+                let _ = child.start_kill();
+                (ok && buf.len() <= MAX_SUB_BYTES && (window.is_some() || !buf.is_empty())).then_some(true)
+            }
+            Ok(false) => {
+                let _ = child.start_kill();
+                None
+            }
+            Err(_) => {
+                // Out of time. A window may have stalled past its end (FFmpeg only notices the
+                // end at the next subtitle packet, which on a torrent can be minutes of
+                // undownloaded data away): keep the complete cues it already wrote.
+                let _ = child.start_kill();
+                match (window.is_some(), buf.windows(2).rposition(|w| w == b"\n\n")) {
+                    (true, Some(cut)) => {
+                        buf.truncate(cut + 2);
+                        Some(false)
+                    }
+                    _ => None,
+                }
+            }
+        };
+
+        match outcome {
+            Some(complete) => {
+                // A window with no lines (a silent stretch) is still a valid, empty WebVTT file.
+                let data = if buf.is_empty() { b"WEBVTT\n\n".to_vec() } else { buf };
+                if complete {
                     let mut map = self.sub_cache.write().await;
                     let mut ord = self.sub_order.write().await;
                     map.insert(cache_key.clone(), data.clone());
@@ -1043,11 +1156,13 @@ impl MediaCompatEngine {
                 cors(Response::builder())
                     .status(StatusCode::OK)
                     .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
-                    .header(header::CACHE_CONTROL, "private, max-age=300")
+                    .header(header::CACHE_CONTROL, if complete { "private, max-age=300" } else { "no-store" })
+                    // Lets the player retry a partial window later instead of treating it as done.
+                    .header("X-OpenTV-Partial", if complete { "0" } else { "1" })
                     .body(Body::from(data))
                     .unwrap()
             }
-            _ => cors(Response::builder())
+            None => cors(Response::builder())
                 .status(StatusCode::NOT_FOUND)
                 .body(Body::from("No se pudo extraer el subtítulo incrustado"))
                 .unwrap(),
@@ -1089,6 +1204,8 @@ Input #0, matroska,webm, from 'http://127.0.0.1:8910/t/abc/movie.mkv':
         assert_eq!(res.subtitle_tracks.len(), 2);
         assert!(res.subtitle_tracks[0].text_based);
         assert!(!res.subtitle_tracks[1].text_based);
+        assert!(res.subtitle_tracks[1].image_based);
+        assert!(!res.subtitle_tracks[0].image_based);
     }
 
     #[test]

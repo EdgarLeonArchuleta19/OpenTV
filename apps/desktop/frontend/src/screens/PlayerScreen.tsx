@@ -8,6 +8,7 @@ import {
   ListVideo,
   Maximize2,
   Minimize2,
+  Moon,
   Pause,
   PictureInPicture2,
   Play,
@@ -16,8 +17,11 @@ import {
   Search,
   Shuffle,
   SkipForward,
+  Sparkles,
   Volume2,
   VolumeX,
+  ChevronsLeft,
+  ChevronsRight,
   X,
 } from 'lucide-react';
 import type {
@@ -31,7 +35,7 @@ import type {
   SubtitleStylePrefs,
 } from '../types/models';
 import { fetchExternalSubtitles } from '../services/stremio';
-import { rankSources, recordSourceHealth, runtimeMinutesOf, torrentRaceAlternatives } from '../services/sourceRanker';
+import { forTitle, rankSources, recordSourceHealth, runtimeMinutesOf, torrentRaceAlternatives } from '../services/sourceRanker';
 import { describeSearch, getSourceSearch, peekSourceSearch } from '../services/sourceSearch';
 import {
   buildCompatStreamUrl,
@@ -49,8 +53,10 @@ import {
   streamHost,
 } from '../services/mediaCompat';
 import { desktopApi, resizedImageUrl } from '../services/tauri';
-import { isCapablePc, recordBandwidthEstimate } from '../services/deviceProfile';
+import { detectPlaybackEnv, isCapablePc, recordBandwidthEstimate } from '../services/deviceProfile';
+import { PlayerSeekBar } from '../components/PlayerSeekBar';
 import {
+  computeOneTapSubDelayMs,
   cueTextAt,
   decodeSubtitleBytes,
   maybeGunzip,
@@ -59,6 +65,7 @@ import {
   pickAutoSubtitle,
   type SubtitleCue,
 } from '../services/subtitles';
+import { applyNightModeAudio, disposeNightModeAudio } from '../services/audioNightMode';
 import { SourcePickerModal } from '../components/CommonComponents';
 import { pushNotice, type PlayerNotice } from '../services/playerNotice';
 import {
@@ -78,6 +85,9 @@ import {
   type SkipData,
   skipPromptAt,
 } from '../services/episodeFlow';
+import { EpisodeThumb } from '../components/EpisodeThumb';
+import { episodeOverview, episodeTitle } from '../services/episodeDisplay';
+import { SUBTITLE_PRESETS, SUBTITLE_SIZES, subtitlePresetOf, subtitleSizeIndex, subtitleTextStyle } from '../services/subtitleStyle';
 
 export interface PlayerSession {
   item: MediaItem;
@@ -100,20 +110,57 @@ interface PlayerScreenProps {
   onToggleFullscreen: () => void;
   onSaveProgress: (posMs: number, durMs: number) => void;
   onUpdateSubtitleStyle: (fn: (cur: SubtitleStylePrefs) => SubtitleStylePrefs) => void;
+  onToggleNightMode?: () => void;
   onSwitchSession: (next: PlayerSession) => void;
   onExit: () => void;
   /** App-level info to show inside the player (pin, file drop, local subtitles). */
   externalNotice?: { id: number; text: string } | null;
 }
 
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0:00';
-  const total = Math.floor(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+/**
+ * Resolves once the element can play `url` (first `canplay`/`playing`), or after `timeoutMs`.
+ * Background work (ffmpeg probe) waits for it so it never competes with the first bytes of the
+ * video on single-connection hosts (429 / stalls).
+ */
+function waitForFirstFrame(
+  video: HTMLVideoElement | null,
+  url: string,
+  isAlive: () => boolean,
+  timeoutMs = 8000,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!video) {
+      resolve(isAlive());
+      return;
+    }
+    let target = url;
+    try {
+      target = new URL(url, window.location.href).href;
+    } catch {
+      /* keep as is */
+    }
+    // hls.js attaches a blob: MediaSource, so only a direct src can be matched.
+    const matches = () => !video.src || video.src.startsWith('blob:') || video.src === target;
+    if (video.readyState >= 3 && video.src === target) {
+      resolve(isAlive());
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.removeEventListener('canplay', onReady);
+      video.removeEventListener('playing', onReady);
+      resolve(isAlive());
+    };
+    const onReady = () => {
+      if (matches()) finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    video.addEventListener('canplay', onReady);
+    video.addEventListener('playing', onReady);
+  });
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
@@ -126,6 +173,83 @@ const SPEEDS = [0.75, 1, 1.25, 1.5];
  * - 3-group bottom bar: Volume (left) | -10s · White Play/Pause · +10s (center) | Speed, Subs, Episodes, Sources, PiP, Fullscreen (right)
  * - Right slide-in Episodes panel with season pills & numbered episode cards (`● Viendo` badge).
  */
+
+/** Seconds of media extracted per windowed-subtitle request (torrent embedded tracks). */
+const SUB_WINDOW_SECS = 180;
+/** The next window is requested once playback is this close to the end of what is loaded. */
+const SUB_WINDOW_LEAD_SECS = 60;
+
+interface SubWindowState {
+  id: string;
+  ranges: Array<[number, number]>;
+  busy: boolean;
+  retryAt: number;
+}
+
+/** Progressive loopback streams that are still downloading (torrent `/t/`, download `/d/`). */
+function isGrowingStreamUrl(url: string): boolean {
+  try {
+    const path = new URL(url).pathname;
+    return path.startsWith('/t/') || path.startsWith('/d/');
+  } catch {
+    return false;
+  }
+}
+
+function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of sorted) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * Subtitle-list entries for a file's embedded tracks: text tracks are extracted to WebVTT by the
+ * compat session (`baseUrl`); bitmap tracks (PGS / VobSub) are burned into the video instead.
+ */
+function embeddedSubtitleList(
+  tracks: ProbedSubtitleTrack[],
+  token: string,
+  baseUrl: string,
+  mediaUrl: string,
+): ExternalSubtitle[] {
+  const text: ExternalSubtitle[] = baseUrl
+    ? tracks
+        .filter((st) => st.textBased)
+        .map((st) => ({
+          id: `emb_${token}_${st.index}`,
+          url: `${baseUrl}/${st.index}.vtt`,
+          lang: st.lang || 'und',
+          label: st.label,
+          source: 'Incrustado en el archivo',
+          windowed: isGrowingStreamUrl(mediaUrl),
+        }))
+    : [];
+  const image: ExternalSubtitle[] = tracks
+    .filter((st) => st.imageBased)
+    .map((st) => ({
+      id: `emb_img_${st.index}`,
+      url: '',
+      lang: st.lang || 'und',
+      label: st.label,
+      source: 'Incrustado (imagen) · se dibuja sobre el video',
+      burnIndex: st.index,
+    }));
+  return [...text, ...image];
+}
+
+/** Adds `extra` to `base` (both cue lists), dropping cues repeated by overlapping windows. */
+function mergeCues(base: SubtitleCue[], extra: SubtitleCue[]): SubtitleCue[] {
+  const seen = new Set(base.map((c) => `${c.start.toFixed(2)}|${c.text}`));
+  const added = extra.filter((c) => !seen.has(`${c.start.toFixed(2)}|${c.text}`));
+  if (added.length === 0) return base;
+  return [...base, ...added].sort((a, b) => a.start - b.start);
+}
+
 export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   session,
   plugins,
@@ -135,11 +259,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   onToggleFullscreen,
   onSaveProgress,
   onUpdateSubtitleStyle,
+  onToggleNightMode,
   onSwitchSession,
   onExit,
   externalNotice,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const preloadedNextRef = useRef<{ episodeId: string; chosen: StreamSource; ranked: StreamSource[] } | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triedProxyRef = useRef<boolean>(false);
@@ -158,6 +284,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const compatBaseUrlRef = useRef<string>('');
   const compatModeRef = useRef<'copy' | 'transcode'>('copy');
   const compatAudioRef = useRef<number>(0);
+  /** Bitmap subtitle burned into the compat stream (`0:s:N`), or null. */
+  const compatBurnRef = useRef<number | null>(null);
+  /** Compat mode to go back to once the burned subtitle is turned off. */
+  const modeBeforeBurnRef = useRef<'copy' | 'transcode'>('copy');
+  const probedHevcRef = useRef<boolean>(false);
+  /** Set below `activateCompatMode` (declared after `selectSubtitle`, which needs it). */
+  const applyBurnRef = useRef<(idx: number | null) => Promise<boolean>>(async () => false);
   const rawStreamUrlRef = useRef<string>('');
   // Playlists the Rust resolver identified as HLS even without a `.m3u8` extension.
   const knownHlsRef = useRef<Set<string>>(new Set());
@@ -194,6 +327,8 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const [_torrentBadge, setTorrentBadge] = useState<string>('');
   const [_compatBadge, setCompatBadge] = useState<string>('');
   const [compatActive, setCompatActive] = useState<boolean>(false);
+  const compatActiveRef = useRef<boolean>(false);
+  compatActiveRef.current = compatActive;
   const [probedDuration, setProbedDuration] = useState<number>(0);
   const [audioTracks, setAudioTracks] = useState<ProbedAudioTrack[]>([]);
   const [activeAudioIdx, setActiveAudioIdx] = useState<number>(0);
@@ -203,10 +338,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const [audioOpen, setAudioOpen] = useState<boolean>(false);
 
   const [playing, setPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
+  // Playback position lives in `currentTimeRef` (written on every `timeupdate`); this tick only
+  // re-renders the tree when something derived from the position changes (see `timeSignatureRef`).
+  const [, setTimeTick] = useState<number>(0);
+  const bumpTimeTick = useCallback(() => setTimeTick((n) => (n + 1) % 1_000_000), []);
   const [duration, setDuration] = useState<number>(0);
-  const [bufferedEnd, setBufferedEnd] = useState<number>(0);
-  const [hoverSeek, setHoverSeek] = useState<{ pct: number; sec: number } | null>(null);
+  /** Paints the seek bar immediately (owned by `PlayerSeekBar`). */
+  const seekBarSyncRef = useRef<((sec: number) => void) | null>(null);
 
   const [volume, setVolume] = useState<number>(1);
   const [muted, setMuted] = useState<boolean>(false);
@@ -241,6 +379,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   // Parsed cues per subtitle id, so re-selecting (or a local file with no URL) never re-downloads.
   const subCueCacheRef = useRef<Map<string, SubtitleCue[]>>(new Map());
   const [loadingSub, setLoadingSub] = useState<boolean>(false);
+  const currentTimeRef = useRef<number>(0);
+  /** Last derived-state signature computed from the position (skip prompt, end phase, cue…). */
+  const timeSigRef = useRef<string>('');
+  const timeSignatureRef = useRef<(t: number) => string>(() => '');
+  /** Windowed embedded subtitle (torrent): time ranges already extracted + request state. */
+  const subWindowRef = useRef<SubWindowState>({ id: '', ranges: [], busy: false, retryAt: 0 });
 
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   /** Seconds the current auto-next countdown started from (fills the button). */
@@ -287,7 +431,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     const poster = /^https:\/\//i.test(item.poster || '') ? item.poster : '';
     try {
       ms.metadata = new MediaMetadata({
-        title: episode ? `${episode.title || `Episodio ${episode.number}`}` : item.title,
+        title: episode ? episodeTitle(episode) : item.title,
         artist: episode ? `${item.title} · T${episode.season} E${episode.number} · OpenTV` : 'OpenTV',
         artwork: poster ? [{ src: poster, sizes: '500x750', type: 'image/jpeg' }] : [],
       });
@@ -364,13 +508,13 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       setSearchPending(!(st.stremioDone && st.jsDone));
       const count = st.raw.length;
       if (count !== rankedFor) {
-        ranked = rankSources(st.raw, sourcePrefsRef.current, isEpisode, undefined, runtimeMin);
+        ranked = rankSources(st.raw, forTitle(sourcePrefsRef.current, session.item), isEpisode, undefined, runtimeMin);
         rankedFor = count;
         // After the pick (or for a manual pick), late sources only extend the picker and fallbacks.
         if (!awaitingPickRef.current && ranked.length > 0) setRankedSources(ranked);
       }
       if (!awaitingPickRef.current) return;
-      const prog = describeSearch(st, sourcePrefsRef.current, isEpisode, Date.now(), capable, ranked);
+      const prog = describeSearch(st, forTitle(sourcePrefsRef.current, session.item), isEpisode, Date.now(), capable, ranked);
       if (!prog.ready) {
         setStatusMsg(prog.status);
         return;
@@ -448,8 +592,64 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     }, 3200);
   }, []);
 
+  /**
+   * Makes sure the cues around `t` of a windowed embedded subtitle are loaded: extracts the
+   * window that covers `t` (or the next one when playback nears the end of what is loaded)
+   * and merges its cues. Returns false when nothing could be loaded this time.
+   */
+  const ensureSubWindow = useCallback(async (sub: ExternalSubtitle, t: number): Promise<boolean> => {
+    if (subWindowRef.current.id !== sub.id) {
+      subWindowRef.current = { id: sub.id, ranges: [], busy: false, retryAt: 0 };
+    }
+    const w = subWindowRef.current;
+    const pos = Math.max(0, t);
+    const cur = w.ranges.find(([a, b]) => pos >= a && pos < b);
+    if (cur && cur[1] - pos > SUB_WINDOW_LEAD_SECS) return true;
+    if (w.busy || Date.now() < w.retryAt) return false;
+    const start = cur ? cur[1] : Math.max(0, Math.floor(pos - 5));
+    w.busy = true;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 100_000);
+    try {
+      const sep = sub.url.includes('?') ? '&' : '?';
+      const resp = await fetch(`${sub.url}${sep}start=${start}&dur=${SUB_WINDOW_SECS}`, { signal: ctrl.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const partial = resp.headers.get('X-OpenTV-Partial') === '1';
+      const cues = parseSubtitles(decodeSubtitleBytes(new Uint8Array(await resp.arrayBuffer())));
+      if (subWindowRef.current !== w) return false;
+      // A partial window (the torrent stalled) only covers up to its last cue; retry later.
+      const end = partial ? Math.max(start + 1, ...cues.map((c) => c.start)) : start + SUB_WINDOW_SECS;
+      if (partial) w.retryAt = Date.now() + 15_000;
+      w.ranges = mergeRanges([...w.ranges, [start, end]]);
+      const merged = mergeCues(subCueCacheRef.current.get(sub.id) || [], cues);
+      subCueCacheRef.current.set(sub.id, merged);
+      if (activeSubIdRef.current === sub.id) setSubCues(merged);
+      return true;
+    } catch {
+      if (subWindowRef.current === w) w.retryAt = Date.now() + 10_000;
+      return false;
+    } finally {
+      clearTimeout(timer);
+      w.busy = false;
+    }
+  }, []);
+
   const selectSubtitle = useCallback(
     async (sub: ExternalSubtitle | null) => {
+      // Leaving a burned (bitmap) subtitle: restart the stream without it.
+      if (compatBurnRef.current !== null && sub?.burnIndex === undefined) void applyBurnRef.current(null);
+      if (sub && sub.burnIndex !== undefined) {
+        activeSubIdRef.current = sub.id;
+        setActiveSubId(sub.id);
+        setSubCues([]);
+        const ok = await applyBurnRef.current(sub.burnIndex);
+        if (!ok && activeSubIdRef.current === sub.id) {
+          notify('No se pudo dibujar este subtítulo en el video');
+          activeSubIdRef.current = 'off';
+          setActiveSubId('off');
+        }
+        return;
+      }
       if (!sub) {
         activeSubIdRef.current = 'off';
         setActiveSubId('off');
@@ -459,6 +659,18 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       activeSubIdRef.current = sub.id;
       setActiveSubId(sub.id);
       const cached = subCueCacheRef.current.get(sub.id);
+      if (sub.windowed) {
+        // Torrent: cues arrive window by window around the playback position (see the effect below).
+        setSubCues(cached || []);
+        setLoadingSub(true);
+        const ok = await ensureSubWindow(sub, currentTimeRef.current);
+        if (activeSubIdRef.current !== sub.id) return;
+        setLoadingSub(false);
+        if (!ok && !subCueCacheRef.current.get(sub.id)?.length) {
+          notify('El subtítulo incrustado aún se está descargando; se reintentará');
+        }
+        return;
+      }
       if (cached) {
         setSubCues(cached);
         return;
@@ -510,8 +722,18 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         }
       }
     },
-    [notify],
+    [ensureSubWindow, notify],
   );
+
+  // Windowed embedded subtitle: keep the cues ahead of the playback position loaded
+  // (also called on every `timeupdate` through `timeSignatureRef`).
+  const windowedSub = useMemo(
+    () => (activeSubId === 'off' || loadingSub ? null : embeddedSubs.find((s) => s.id === activeSubId && s.windowed) || null),
+    [activeSubId, embeddedSubs, loadingSub],
+  );
+  useEffect(() => {
+    if (windowedSub) void ensureSubWindow(windowedSub, currentTimeRef.current);
+  }, [ensureSubWindow, windowedSub]);
 
   // Reset subtitles only when the actual media item/episode changes.
   useEffect(() => {
@@ -688,22 +910,59 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             : 'Modo compatible',
       );
       if (res.subtitleBaseUrl && subTracks && subTracks.length > 0) {
-        const textSubs: ExternalSubtitle[] = subTracks
-          .filter((st) => st.textBased)
-          .map((st) => ({
-            id: `emb_${res.token}_${st.index}`,
-            url: `${res.subtitleBaseUrl}/${st.index}.vtt`,
-            lang: st.lang || 'und',
-            label: st.label,
-            source: 'Incrustado en el archivo',
-          }));
-        setEmbeddedSubs(textSubs);
+        setEmbeddedSubs(embeddedSubtitleList(subTracks, res.token || '', res.subtitleBaseUrl, rawUrl));
       }
-      setResolvedUrl(buildCompatStreamUrl(base, startSec, audioIdx, mode));
+      setResolvedUrl(buildCompatStreamUrl(base, startSec, audioIdx, mode, compatBurnRef.current));
       return true;
     },
     [activeSource?.headers],
   );
+
+  /**
+   * Burns bitmap subtitle `idx` into the video (null = stop burning) by restarting the compat
+   * stream at the current position; switches to compat first when playing natively.
+   */
+  const applyBurn = useCallback(
+    async (idx: number | null): Promise<boolean> => {
+      const prev = compatBurnRef.current;
+      if (prev === idx) return true;
+      const pos = currentTimeRef.current;
+      compatBurnRef.current = idx;
+      if (compatActiveRef.current && compatBaseUrlRef.current) {
+        if (idx !== null) {
+          if (prev === null) modeBeforeBurnRef.current = compatModeRef.current;
+          compatModeRef.current = 'transcode';
+        } else {
+          compatModeRef.current = modeBeforeBurnRef.current;
+        }
+        compatOffsetRef.current = pos;
+        setLoading(true);
+        setStatusMsg(idx !== null ? 'Dibujando los subtítulos en el video…' : 'Quitando los subtítulos del video…');
+        setResolvedUrl(
+          buildCompatStreamUrl(compatBaseUrlRef.current, pos, compatAudioRef.current, compatModeRef.current, idx),
+        );
+        return true;
+      }
+      if (idx === null) return true;
+      const rawUrl = rawStreamUrlRef.current;
+      if (!rawUrl) {
+        compatBurnRef.current = prev;
+        return false;
+      }
+      // It was playing natively: turning the subtitle off later goes back to a plain remux.
+      modeBeforeBurnRef.current = 'copy';
+      setLoading(true);
+      setStatusMsg('Dibujando los subtítulos en el video…');
+      const ok = await activateCompatMode(rawUrl, 'transcode', pos, activeAudioIdxRef.current, probedHevcRef.current);
+      if (!ok) {
+        compatBurnRef.current = prev;
+        setLoading(false);
+      }
+      return ok;
+    },
+    [activateCompatMode],
+  );
+  applyBurnRef.current = applyBurn;
 
   // Resolve and start stream
   useEffect(() => {
@@ -713,6 +972,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     compatOffsetRef.current = 0;
     compatBaseUrlRef.current = '';
     rawStreamUrlRef.current = '';
+    compatBurnRef.current = null;
+    probedHevcRef.current = false;
+    if (activeSubIdRef.current.startsWith('emb_img_')) {
+      activeSubIdRef.current = 'off';
+      setActiveSubId('off');
+    }
     setErrorMsg('');
     setTorrentBadge('');
     setCompatBadge('');
@@ -834,6 +1099,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         if (!alive) return;
         if (probe?.available) {
           if (probe.durationSec && probe.durationSec > 0) setProbedDuration(probe.durationSec);
+          probedHevcRef.current = probe.videoCodec === 'hevc';
           const tracks = probe.audioTracks || [];
           setAudioTracks(tracks);
           const bestAudio = pickPreferredAudioIndex(tracks, playbackPrefs.preferredAudio);
@@ -863,14 +1129,22 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       setStatusMsg('Cargando video…');
       setResolvedUrl(mediaUrl);
       if (!isHls) {
-        void probeMedia(mediaUrl, activeSource?.headers || {})
+        // Wait for the first playable frame: the probe opens its own connection to the host.
+        const probeUrl = mediaUrl;
+        void waitForFirstFrame(videoRef.current, probeUrl, () => alive)
+          .then((stillAlive) => (stillAlive ? probeMedia(probeUrl, activeSource?.headers || {}) : null))
           .then(async (probe) => {
             if (!alive || !probe?.available) return;
             if (probe.durationSec && probe.durationSec > 0) setProbedDuration(probe.durationSec);
+            probedHevcRef.current = probe.videoCodec === 'hevc';
             const tracks = probe.audioTracks || [];
             setAudioTracks(tracks);
             const bestAudio = pickPreferredAudioIndex(tracks, playbackPrefs.preferredAudio);
             setActiveAudioIdx(bestAudio);
+            // Bitmap-only file: list its tracks right away (burning needs no subtitle session).
+            if (!probe.subtitleTracks?.some((st) => st.textBased) && probe.subtitleTracks?.some((st) => st.imageBased)) {
+              setEmbeddedSubs(embeddedSubtitleList(probe.subtitleTracks, '', '', mediaUrl));
+            }
             if (probe.subtitleTracks?.some((st) => st.textBased)) {
               const sess = await desktopApi.service<{ token?: string; subtitleBaseUrl?: string }>('compatStart', {
                 url: mediaUrl,
@@ -884,15 +1158,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               if (sess?.subtitleBaseUrl) {
                 compatBaseUrlRef.current = (sess as { streamUrl?: string }).streamUrl?.split('?')[0] || compatBaseUrlRef.current;
                 setEmbeddedSubs(
-                  probe.subtitleTracks
-                    .filter((st) => st.textBased)
-                    .map((st) => ({
-                      id: `emb_${sess.token}_${st.index}`,
-                      url: `${sess.subtitleBaseUrl}/${st.index}.vtt`,
-                      lang: st.lang || 'und',
-                      label: st.label,
-                      source: 'Incrustado en el archivo',
-                    })),
+                  embeddedSubtitleList(probe.subtitleTracks, sess.token || '', sess.subtitleBaseUrl, mediaUrl),
                 );
               }
             }
@@ -1033,12 +1299,22 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     };
 
     if (isHls && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, startFragPrefetch: true, backBufferLength: 30, maxBufferLength: 45 });
+      // Seed ABR with the last measured throughput (hls.js assumes 500 kbit/s otherwise) so the
+      // first level is not needlessly low; it keeps adapting from real fragment timings.
+      const measuredBps = detectPlaybackEnv().measuredMbps * 1_000_000;
+      const hls = new Hls({
+        enableWorker: true,
+        startFragPrefetch: true,
+        backBufferLength: 30,
+        maxBufferLength: 45,
+        // Resume: load the right fragment first instead of fragment 0 + a seek after MANIFEST_PARSED.
+        startPosition: startSec > 0 ? startSec : -1,
+        ...(measuredBps > 0 ? { abrEwmaDefaultEstimate: Math.min(measuredBps, 200_000_000) } : {}),
+      });
       hlsRef.current = hls;
       hls.loadSource(resolvedUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (startSec > 0) video.currentTime = startSec;
         video.play().catch(() => {});
       });
       // Feed the measured bandwidth into the auto-quality profile (throttled).
@@ -1119,11 +1395,47 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     };
   }, [compatActive, probedDuration]);
 
+  const nightMode = Boolean(playbackPrefs.nightMode);
+  useEffect(() => {
+    applyNightModeAudio(videoRef.current, nightMode);
+  }, [nightMode, resolvedUrl]);
+  useEffect(() => {
+    const v = videoRef.current;
+    return () => disposeNightModeAudio(v);
+  }, []);
+
+  const toggleNightMode = useCallback(() => {
+    if (!onToggleNightMode) return;
+    const next = !playbackPrefs.nightMode;
+    onToggleNightMode();
+    notify(next ? 'Modo Noche activado · voces claras' : 'Modo Noche desactivado');
+  }, [notify, onToggleNightMode, playbackPrefs.nightMode]);
+
+  const handleOneTapSubSync = useCallback(() => {
+    if (activeSubId === 'off' || subCues.length === 0) {
+      notify('Activa un subtítulo primero');
+      return;
+    }
+    const nextMs = computeOneTapSubDelayMs(subCues, currentTimeRef.current, playbackPrefs.subtitleStyle.delayMs);
+    if (nextMs === null) {
+      notify('No hay diálogos cercanos para ajustar');
+      return;
+    }
+    onUpdateSubtitleStyle((s) => ({ ...s, delayMs: nextMs }));
+    const sign = nextMs > 0 ? '+' : '';
+    notify(`Subtítulos sincronizados (${sign}${(nextMs / 1000).toFixed(1)} s)`);
+  }, [activeSubId, notify, onUpdateSubtitleStyle, playbackPrefs.subtitleStyle.delayMs, subCues]);
+
   const playNextEpisode = useCallback(() => {
     if (!nextEpisode) return;
     setNextCountdown(null);
     setEndedEvent(false);
-    // The next player instance reuses the search preloaded in the last 35 s (if any).
+    // Reuse preloaded ranked sources from the last 2 minutes for an instant jump (0 s search).
+    const cached = preloadedNextRef.current;
+    if (cached && cached.episodeId === nextEpisode.id && cached.ranked.length > 0) {
+      onSwitchSession({ item, episode: nextEpisode, allEpisodes, chosen: cached.chosen, ranked: cached.ranked });
+      return;
+    }
     onSwitchSession({ item, episode: nextEpisode, allEpisodes, chosen: null, ranked: [] });
   }, [allEpisodes, item, nextEpisode, onSwitchSession]);
 
@@ -1169,15 +1481,27 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     setActiveSource(next);
   }, [activeSource, compatActive, duration, episode, item.id, offlineUrl, probedDuration, rankedSources, resolvedUrl]);
 
-  // Start the next episode's source search once during the last 35 s (no torrent is started).
+  // Start the next episode's source search in the background during the last 2 minutes
+  // (no torrent is started; ranked sources are cached so switching episodes is instant).
+  const playbackSec = currentTimeRef.current;
+  const inPreloadWindow = Boolean(nextEpisode) && effectiveDuration > 180 && playbackSec > 0 && effectiveDuration - playbackSec <= 120;
   useEffect(() => {
-    if (!nextEpisode || effectiveDuration <= 120 || currentTime <= 0) return;
-    if (effectiveDuration - currentTime > 35) return;
+    if (!inPreloadWindow || !nextEpisode) return;
     if (preloadingNextRef.current === nextEpisode.id) return;
     preloadingNextRef.current = nextEpisode.id;
-    getSourceSearch(item, nextEpisode, plugins);
+    const search = getSourceSearch(item, nextEpisode, plugins);
+    const titlePrefs = forTitle(sourcePrefs, item);
+    const runtimeMin = runtimeMinutesOf(item, nextEpisode);
+    const unsub = search.subscribe((st) => {
+      if (st.raw.length === 0) return;
+      const ranked = rankSources(st.raw, titlePrefs, true, undefined, runtimeMin);
+      if (ranked.length > 0) {
+        preloadedNextRef.current = { episodeId: nextEpisode.id, chosen: ranked[0], ranked };
+      }
+    });
+    return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime >= effectiveDuration - 35, nextEpisode?.id, effectiveDuration > 120]);
+  }, [inPreloadWindow, nextEpisode?.id]);
 
   // Online intro/credits timestamps once the duration is known (AniSkip / IntroDB / TheIntroDB via the core).
   const durationKnown = effectiveDuration > 0;
@@ -1209,11 +1533,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   // The credits time came from real data (chapters / skip databases), not the end-of-file guess.
   const realCredits = creditsStart !== null && skipData?.credits != null && creditsStart === skipData.credits.start;
   const endPhase =
-    episode && (started || Boolean(offlineUrl)) ? endPhaseAt(currentTime, effectiveDuration, creditsStart, endedEvent) : 'playing';
+    episode && (started || Boolean(offlineUrl)) ? endPhaseAt(playbackSec, effectiveDuration, creditsStart, endedEvent) : 'playing';
   const showNextCard = Boolean(nextEpisode) && endPhase === 'credits' && !nextDismissed && !errorMsg;
   const showEndScreen = endPhase === 'ended' && !errorMsg;
   const endActions = useMemo(() => endScreenActions(Boolean(nextEpisode)), [nextEpisode]);
-  const rawSkipPrompt = episode ? skipPromptAt(currentTime, effectiveDuration, skipData, false) : null;
+  const rawSkipPrompt = episode ? skipPromptAt(playbackSec, effectiveDuration, skipData, false) : null;
   const skipPrompt =
     rawSkipPrompt && !skippedKinds.includes(rawSkipPrompt.kind) && endPhase === 'playing' ? rawSkipPrompt : null;
   const nextStill = useMemo(
@@ -1302,7 +1626,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       return;
     }
     if (nextCountdown === null) {
-      const secs = autoNextCountdown(effectiveDuration - currentTime);
+      const secs = autoNextCountdown(effectiveDuration - currentTimeRef.current);
       nextCountdownStartRef.current = secs;
       setNextCountdown(secs);
     }
@@ -1401,29 +1725,56 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       const clamped = Math.max(0, Math.min(maxDur, targetSec));
       if (compatActive && compatBaseUrlRef.current) {
         compatOffsetRef.current = clamped;
-        setCurrentTime(clamped);
+        currentTimeRef.current = clamped;
+        seekBarSyncRef.current?.(clamped);
+        bumpTimeTick();
         setLoading(true);
-        setStatusMsg('Cargando el momento elegido…');
+        setStatusMsg('Cargando…');
         setResolvedUrl(
-          buildCompatStreamUrl(compatBaseUrlRef.current, clamped, compatAudioRef.current, compatModeRef.current),
+          buildCompatStreamUrl(
+            compatBaseUrlRef.current,
+            clamped,
+            compatAudioRef.current,
+            compatModeRef.current,
+            compatBurnRef.current,
+          ),
         );
       } else {
         const v = videoRef.current;
         if (v && Number.isFinite(v.duration)) {
           v.currentTime = clamped;
-          setCurrentTime(clamped);
+          currentTimeRef.current = clamped;
+          seekBarSyncRef.current?.(clamped);
+          bumpTimeTick();
         }
       }
       wakeHud();
     },
-    [compatActive, effectiveDuration, wakeHud],
+    [bumpTimeTick, compatActive, effectiveDuration, wakeHud],
   );
 
+  // "+10 s" / "−10 s" bubble; quick repeated presses add up ("+30 s").
+  const [seekBubble, setSeekBubble] = useState<{ dir: 1 | -1; total: number; id: number } | null>(null);
+  const seekBubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (seekBubbleTimerRef.current) clearTimeout(seekBubbleTimerRef.current);
+    },
+    [],
+  );
   const seekBy = useCallback(
     (delta: number) => {
-      seekTo(currentTime + delta);
+      seekTo(currentTimeRef.current + delta);
+      const dir: 1 | -1 = delta >= 0 ? 1 : -1;
+      setSeekBubble((cur) => ({
+        dir,
+        total: cur && cur.dir === dir ? cur.total + Math.abs(delta) : Math.abs(delta),
+        id: (cur?.id ?? 0) + 1,
+      }));
+      if (seekBubbleTimerRef.current) clearTimeout(seekBubbleTimerRef.current);
+      seekBubbleTimerRef.current = setTimeout(() => setSeekBubble(null), 750);
     },
-    [currentTime, seekTo],
+    [seekTo],
   );
 
   const skipSegment = useCallback(
@@ -1472,20 +1823,23 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       if (!rawUrl) return;
       setLoading(true);
       setStatusMsg('Cambiando pista de audio…');
+      const pos = currentTimeRef.current;
       if (compatActive && compatBaseUrlRef.current) {
         compatAudioRef.current = idx;
-        compatOffsetRef.current = currentTime;
+        compatOffsetRef.current = pos;
         setActiveAudioIdx(idx);
-        setResolvedUrl(buildCompatStreamUrl(compatBaseUrlRef.current, currentTime, idx, compatModeRef.current));
+        setResolvedUrl(
+          buildCompatStreamUrl(compatBaseUrlRef.current, pos, idx, compatModeRef.current, compatBurnRef.current),
+        );
       } else {
-        const ok = await activateCompatMode(rawUrl, 'copy', currentTime, idx);
+        const ok = await activateCompatMode(rawUrl, 'copy', pos, idx);
         if (!ok) {
           notify('No se pudo cambiar la pista de audio en este archivo');
           setLoading(false);
         }
       }
     },
-    [activateCompatMode, activeAudioIdx, compatActive, currentTime, notify, resolvedUrl],
+    [activateCompatMode, activeAudioIdx, compatActive, notify, resolvedUrl],
   );
 
   const togglePiP = useCallback(async () => {
@@ -1498,6 +1852,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       notify('Ventana flotante no disponible');
     }
   }, [notify]);
+
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1567,6 +1922,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         e.preventDefault();
         setSubsOpen((o) => !o);
         setEpisodesOpen(false);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        toggleNightMode();
+        wakeHud();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (sourcesOpen) setSourcesOpen(false);
@@ -1581,18 +1940,32 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [applyVolume, audioOpen, dismissNextCard, episodesOpen, isFullscreen, onExit, onToggleFullscreen, playNextEpisode, seekBy, showEndScreen, showNextCard, sourcesOpen, subsOpen, toggleMute, togglePiP, togglePlay, volume, wakeHud]);
+  }, [applyVolume, audioOpen, dismissNextCard, episodesOpen, isFullscreen, onExit, onToggleFullscreen, playNextEpisode, seekBy, showEndScreen, showNextCard, sourcesOpen, subsOpen, toggleMute, toggleNightMode, togglePiP, togglePlay, volume, wakeHud]);
 
   const activeCueText = useMemo(() => {
     if (activeSubId === 'off' || subCues.length === 0) return '';
-    return cueTextAt(subCues, currentTime - playbackPrefs.subtitleStyle.delayMs / 1000);
-  }, [activeSubId, currentTime, playbackPrefs.subtitleStyle.delayMs, subCues]);
+    return cueTextAt(subCues, playbackSec - playbackPrefs.subtitleStyle.delayMs / 1000);
+  }, [activeSubId, playbackSec, playbackPrefs.subtitleStyle.delayMs, subCues]);
+
+  // Everything the tree derives from the position, as one string: `timeupdate` only re-renders
+  // the player when it changes (the seek bar paints itself). Recomputed here so a render caused
+  // by other state (new cues, skip data…) also refreshes the baseline.
+  const endPhaseActive = Boolean(episode) && (started || Boolean(offlineUrl));
+  timeSignatureRef.current = (t: number) => {
+    const phase = endPhaseActive ? endPhaseAt(t, effectiveDuration, creditsStart, endedEvent) : 'playing';
+    const sp = episode ? skipPromptAt(t, effectiveDuration, skipData, false) : null;
+    const cue =
+      activeSubId === 'off' || subCues.length === 0
+        ? ''
+        : cueTextAt(subCues, t - playbackPrefs.subtitleStyle.delayMs / 1000);
+    const nearEnd = t >= effectiveDuration - 35 ? 1 : 0;
+    return `${phase}|${sp ? `${sp.kind}:${sp.target}:${sp.label}:${sp.exact ? 1 : 0}` : ''}|${nearEnd}|${t > 0 ? 1 : 0}|${cue}`;
+  };
+  timeSigRef.current = timeSignatureRef.current(playbackSec);
 
   // Embedded first, then OpenSubtitles, SubDL and SubtitleCat (Latin-American Spanish first in each).
   const allSubs = useMemo(() => orderSubtitles([...embeddedSubs, ...extSubs]), [embeddedSubs, extSubs]);
 
-  const progressPct = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
-  const bufferedPct = effectiveDuration > 0 ? Math.min(100, (bufferedEnd / effectiveDuration) * 100) : 0;
   const showHud = hudVisible || !playing || subsOpen || audioOpen || episodesOpen || loading || Boolean(errorMsg);
 
   const videoObjectClass =
@@ -1616,6 +1989,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     >
       <video
         ref={videoRef}
+        crossOrigin={resolvedUrl.startsWith('http://127.0.0.1:') ? 'anonymous' : undefined}
         onClick={togglePlay}
         onDoubleClick={onToggleFullscreen}
         onPlay={() => {
@@ -1646,8 +2020,14 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
           const off = compatActive ? compatOffsetRef.current : 0;
-          setCurrentTime(off + v.currentTime);
-          if (v.buffered.length > 0) setBufferedEnd(off + v.buffered.end(v.buffered.length - 1));
+          const t = off + v.currentTime;
+          currentTimeRef.current = t;
+          if (windowedSub) void ensureSubWindow(windowedSub, t);
+          const sig = timeSignatureRef.current(t);
+          if (sig !== timeSigRef.current) {
+            timeSigRef.current = sig;
+            bumpTimeTick();
+          }
         }}
         onDurationChange={(e) => {
           const d = e.currentTarget.duration;
@@ -1656,22 +2036,40 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         className={videoObjectClass}
       />
 
-      {/* Styled Subtitle Overlay */}
-      {activeCueText && (
+      {/* Seek feedback: "+10 s" on the right, "−10 s" on the left */}
+      {seekBubble && (
         <div
-          className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-12 transition-all duration-200 ${
-            showHud ? 'bottom-32' : 'bottom-12'
+          className={`pointer-events-none absolute top-1/2 z-[35] -translate-y-1/2 ${
+            seekBubble.dir > 0 ? 'right-[14%]' : 'left-[14%]'
           }`}
         >
           <div
-            style={{
-              fontSize: `${playbackPrefs.subtitleStyle.sizePx}px`,
-              color: playbackPrefs.subtitleStyle.color,
-              backgroundColor: `rgba(0, 0, 0, ${playbackPrefs.subtitleStyle.bgAlpha})`,
-            }}
-            className="max-w-4xl rounded-lg px-4 py-1.5 text-center leading-snug font-semibold whitespace-pre-line shadow-lg"
+            key={seekBubble.id}
+            className="ot-seek-pop flex items-center gap-1.5 rounded-full bg-black/55 px-5 py-3 text-[20px] font-bold text-white tabular-nums shadow-2xl"
           >
-            {activeCueText}
+            {seekBubble.dir > 0 ? (
+              <>
+                {`+${seekBubble.total} s`}
+                <ChevronsRight className="h-6 w-6" />
+              </>
+            ) : (
+              <>
+                <ChevronsLeft className="h-6 w-6" />
+                {`−${seekBubble.total} s`}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Subtitle overlay (style preset from Settings / the subtitles drawer) */}
+      {activeCueText && (
+        <div
+          style={{ bottom: showHud ? '128px' : 'max(44px, 7vh)' }}
+          className="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-[8%] text-center transition-[bottom] duration-200"
+        >
+          <div className="max-w-[min(82vw,1400px)]">
+            <span style={subtitleTextStyle(playbackPrefs.subtitleStyle)}>{activeCueText}</span>
           </div>
         </div>
       )}
@@ -1753,7 +2151,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                 style={{ borderTopColor: 'var(--ot-accent)' }}
                 className="h-11 w-11 animate-spin rounded-full border-[3px] border-white/20"
               />
-              <span className="rounded-full bg-black/70 px-4 py-1.5 text-[13px] font-medium text-white/85 backdrop-blur-md">
+              <span className="rounded-full bg-black/75 px-4 py-1.5 text-[13px] font-medium text-white/85">
                 {statusMsg}
               </span>
             </div>
@@ -1801,8 +2199,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
       {showEndScreen && (
         <div className="ot-fade-up absolute inset-0 z-40 flex items-end bg-gradient-to-t from-black/95 via-black/70 to-black/35 px-14 pb-16">
           <div className="flex w-full max-w-5xl items-end gap-8">
-            {nextEpisode && nextStill && (
-              <img src={nextStill} alt="" className="hidden aspect-video w-[340px] shrink-0 rounded-2xl border border-white/12 object-cover shadow-2xl md:block" />
+            {nextEpisode && (
+              <div className="relative hidden aspect-video w-[340px] shrink-0 overflow-hidden rounded-2xl border border-white/12 shadow-2xl md:block">
+                <EpisodeThumb src={nextStill} label={`T${nextEpisode.season} · E${nextEpisode.number}`} />
+              </div>
             )}
             <div className="min-w-0 flex-1">
               <div className="text-[12px] font-bold tracking-[0.16em] text-white/55 uppercase">
@@ -1851,7 +2251,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             type="button"
             onClick={onExit}
             aria-label="Volver"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/22 bg-[#141418]/65 text-white backdrop-blur-md transition hover:scale-105 hover:bg-white/18 cursor-pointer"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/22 bg-[#141418]/78 text-white transition hover:scale-105 hover:bg-white/18 cursor-pointer"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -1874,58 +2274,14 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         }`}
       >
         {/* Thin Seek Bar with Hover Preview Timestamp Bubble (`vod-seek-hover`) */}
-        <div className="flex items-center gap-4">
-          <span className="w-14 text-right text-[13.5px] font-semibold tabular-nums text-white/90">
-            {formatTime(currentTime)}
-          </span>
-
-          <div
-            onMouseMove={(e) => {
-              if (!effectiveDuration) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              setHoverSeek({ pct: pct * 100, sec: pct * effectiveDuration });
-            }}
-            onMouseLeave={() => setHoverSeek(null)}
-            className="group/seek relative flex h-7 flex-1 items-center"
-          >
-            {hoverSeek && (
-              <div
-                style={{ left: `${hoverSeek.pct}%` }}
-                className="pointer-events-none absolute -top-11 -translate-x-1/2 rounded-[10px] border border-white/15 bg-[#0e0e11]/94 px-3 py-1 text-[13.5px] font-bold tabular-nums text-white shadow-xl"
-              >
-                {formatTime(hoverSeek.sec)}
-              </div>
-            )}
-
-            <div className="pointer-events-none absolute inset-x-0 h-[5px] overflow-hidden rounded-full bg-white/22 transition-[height] group-hover/seek:h-[8px]">
-              <div style={{ width: `${bufferedPct}%` }} className="absolute inset-y-0 left-0 bg-white/32" />
-              {hoverSeek && (
-                <div style={{ width: `${hoverSeek.pct}%` }} className="absolute inset-y-0 left-0 bg-white/22" />
-              )}
-              <div
-                style={{ width: `${progressPct}%`, backgroundColor: 'var(--ot-accent)' }}
-                className="absolute inset-y-0 left-0"
-              />
-            </div>
-
-            <input
-              type="range"
-              min={0}
-              max={effectiveDuration || 1}
-              step={0.5}
-              value={currentTime}
-              onChange={(e) => {
-                seekTo(Number(e.target.value));
-              }}
-              className="ot-range relative z-10 w-full cursor-pointer opacity-0 hover:opacity-100"
-            />
-          </div>
-
-          <span className="w-14 text-[13.5px] font-semibold tabular-nums text-white/60">
-            {formatTime(effectiveDuration)}
-          </span>
-        </div>
+        <PlayerSeekBar
+          videoRef={videoRef}
+          offsetRef={compatOffsetRef}
+          compatActive={compatActive}
+          duration={effectiveDuration}
+          onSeek={seekTo}
+          syncRef={seekBarSyncRef}
+        />
 
         {/* 3-Group Control Row: Left (Volume) | Center (-10 · Play · +10) | Right (Tools) */}
         <div className="grid grid-cols-3 items-center">
@@ -2001,7 +2357,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
               {speed}x
             </button>
 
-            {audioTracks.length > 1 && (
+            {(audioTracks.length > 1 || Boolean(onToggleNightMode)) && (
               <button
                 type="button"
                 onClick={() => {
@@ -2009,9 +2365,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                   setSubsOpen(false);
                   setEpisodesOpen(false);
                 }}
-                title="Pistas de audio"
+                title={nightMode ? 'Audio · Modo Noche activo' : 'Audio'}
                 className={`flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-white/14 cursor-pointer ${
-                  audioOpen ? 'bg-white/18 text-white' : 'text-white/90'
+                  audioOpen || nightMode ? 'bg-white/18 text-white' : 'text-white/90'
                 }`}
               >
                 <AudioLines className="h-5 w-5" />
@@ -2080,11 +2436,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Audio Tracks Drawer (Multi-audio MKV / MP4) */}
-      {audioOpen && audioTracks.length > 0 && (
-        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[360px] flex-col border-l border-white/10 bg-[#101014]/95 shadow-[-30px_0_80px_rgba(0,0,0,0.55)] backdrop-blur-2xl">
+      {/* Audio Drawer (Night Mode + Multi-audio tracks) */}
+      {audioOpen && (audioTracks.length > 0 || Boolean(onToggleNightMode)) && (
+        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[360px] flex-col border-l border-white/10 bg-[#101014]/[0.97] shadow-[-30px_0_80px_rgba(0,0,0,0.55)]">
           <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-5">
-            <h3 className="font-display text-[19px] font-bold text-white">Pistas de audio</h3>
+            <h3 className="font-display text-[19px] font-bold text-white">Audio</h3>
             <button
               type="button"
               onClick={() => setAudioOpen(false)}
@@ -2094,36 +2450,67 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             </button>
           </div>
 
-          <div className="ot-scroll flex-1 space-y-1 overflow-y-auto p-4">
-            {audioTracks.map((tr) => (
+          {onToggleNightMode && (
+            <div className="border-b border-white/[0.08] p-4">
               <button
-                key={tr.index}
                 type="button"
-                onClick={() => {
-                  if (tr.index !== activeAudioIdx) notify(`Audio: ${tr.label}`);
-                  void selectAudioTrack(tr.index);
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left transition cursor-pointer ${
-                  activeAudioIdx === tr.index ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/[0.07]'
+                onClick={toggleNightMode}
+                className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
+                  nightMode
+                    ? 'border-white/30 bg-white/15 text-white'
+                    : 'border-white/[0.08] bg-white/[0.05] text-white/80 hover:bg-white/[0.10]'
                 }`}
               >
-                <div className="min-w-0">
-                  <div className="truncate text-[14px] font-semibold">{tr.label}</div>
-                  <div className="truncate text-[12px] text-white/45">
-                    Pista {tr.index + 1} · {tr.codec.toUpperCase()}
-                    {tr.channels ? ` · ${tr.channels}` : ''}
+                <div className="flex min-w-0 items-center gap-3">
+                  <Moon className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold">Modo Noche</div>
+                    <div className="truncate text-[12px] text-white/50">Voces claras · menos explosiones (N)</div>
                   </div>
                 </div>
-                {activeAudioIdx === tr.index && <span className="ml-2 text-[#7ee2a8]">✓</span>}
+                <span className={`text-[12.5px] font-bold ${nightMode ? 'text-[#7ee2a8]' : 'text-white/40'}`}>
+                  {nightMode ? 'Activo' : 'Off'}
+                </span>
               </button>
-            ))}
+            </div>
+          )}
+
+          <div className="ot-scroll flex-1 space-y-1 overflow-y-auto p-4">
+            {audioTracks.length > 0 ? (
+              audioTracks.map((tr) => (
+                <button
+                  key={tr.index}
+                  type="button"
+                  onClick={() => {
+                    if (tr.index !== activeAudioIdx) notify(`Audio: ${tr.label}`);
+                    void selectAudioTrack(tr.index);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left transition cursor-pointer ${
+                    activeAudioIdx === tr.index ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold">{tr.label}</div>
+                    <div className="truncate text-[12px] text-white/45">
+                      Pista {tr.index + 1} · {tr.codec.toUpperCase()}
+                      {tr.channels ? ` · ${tr.channels}` : ''}
+                    </div>
+                  </div>
+                  {activeAudioIdx === tr.index && <span className="ml-2 text-[#7ee2a8]">✓</span>}
+                </button>
+              ))
+            ) : (
+              <div className="px-4 py-6 text-center text-[13px] text-white/45">
+                Esta fuente tiene una sola pista de audio.
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* Subtitles Drawer */}
       {subsOpen && (
-        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[360px] flex-col border-l border-white/10 bg-[#101014]/95 shadow-[-30px_0_80px_rgba(0,0,0,0.55)] backdrop-blur-2xl">
+        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[360px] flex-col border-l border-white/10 bg-[#101014]/[0.97] shadow-[-30px_0_80px_rgba(0,0,0,0.55)]">
           <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-5">
             <h3 className="font-display text-[19px] font-bold text-white">Subtítulos</h3>
             <button
@@ -2135,26 +2522,90 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-3.5 text-[13px]">
-            <span className="text-white/65">Sincronía</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, delayMs: s.delayMs - 500 }))}
-                className="rounded-lg bg-white/10 px-2.5 py-1 font-bold text-white hover:bg-white/20 cursor-pointer"
-              >
-                -0.5 s
-              </button>
-              <span className="w-12 text-center font-semibold tabular-nums text-white">
-                {(playbackPrefs.subtitleStyle.delayMs / 1000).toFixed(1)}s
-              </span>
-              <button
-                type="button"
-                onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, delayMs: s.delayMs + 500 }))}
-                className="rounded-lg bg-white/10 px-2.5 py-1 font-bold text-white hover:bg-white/20 cursor-pointer"
-              >
-                +0.5 s
-              </button>
+          <div className="space-y-2.5 border-b border-white/[0.08] px-6 py-3.5 text-[13px]">
+            <div className="flex items-center justify-between">
+              <span className="text-white/65">Sincronía</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, delayMs: s.delayMs - 500 }))}
+                  className="rounded-lg bg-white/10 px-2.5 py-1 font-bold text-white hover:bg-white/20 cursor-pointer"
+                >
+                  -0.5 s
+                </button>
+                <button
+                  type="button"
+                  title="Reiniciar sincronía a 0 s"
+                  onClick={() => {
+                    if (playbackPrefs.subtitleStyle.delayMs !== 0) {
+                      onUpdateSubtitleStyle((s) => ({ ...s, delayMs: 0 }));
+                      notify('Sincronía reiniciada (0.0 s)');
+                    }
+                  }}
+                  className="w-12 rounded-lg py-1 text-center font-semibold tabular-nums text-white transition hover:bg-white/10 cursor-pointer"
+                >
+                  {(playbackPrefs.subtitleStyle.delayMs / 1000).toFixed(1)}s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, delayMs: s.delayMs + 500 }))}
+                  className="rounded-lg bg-white/10 px-2.5 py-1 font-bold text-white hover:bg-white/20 cursor-pointer"
+                >
+                  +0.5 s
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={activeSubId === 'off' || subCues.length === 0}
+              onClick={handleOneTapSubSync}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.09] px-3 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>El diálogo sonó ahora</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5 border-b border-white/[0.08] px-5 py-3.5">
+            <div className="grid grid-cols-4 gap-1.5">
+              {SUBTITLE_PRESETS.map((p) => {
+                const on = subtitlePresetOf(playbackPrefs.subtitleStyle) === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.hint}
+                    onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, preset: p.id }))}
+                    className={`flex h-14 flex-col items-center justify-center gap-0.5 rounded-xl border transition cursor-pointer ${
+                      on ? 'border-white/60 bg-white/[0.14]' : 'border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <span style={{ ...subtitleTextStyle({ ...playbackPrefs.subtitleStyle, preset: p.id, sizePx: 18 }, true), fontSize: '15px' }}>
+                      Aa
+                    </span>
+                    <span className={`text-[10.5px] font-semibold ${on ? 'text-white' : 'text-white/55'}`}>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between text-[13px]">
+              <span className="text-white/65">Tamaño</span>
+              <div className="flex items-center gap-1">
+                {SUBTITLE_SIZES.map((sz, i) => (
+                  <button
+                    key={sz.px}
+                    type="button"
+                    onClick={() => onUpdateSubtitleStyle((s) => ({ ...s, sizePx: sz.px }))}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                      subtitleSizeIndex(playbackPrefs.subtitleStyle.sizePx) === i
+                        ? 'bg-white text-[#0e0e11]'
+                        : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {sz.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -2249,7 +2700,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
 
       {/* Exact Right Slide-In Episodes Panel (`06-ventana-arranque.css:151-219`) */}
       {episodesOpen && allEpisodes.length > 0 && (
-        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[430px] flex-col border-l border-white/10 bg-[#101014]/95 px-6 pt-7 pb-5 shadow-[-30px_0_80px_rgba(0,0,0,0.55)] backdrop-blur-2xl">
+        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[430px] flex-col border-l border-white/10 bg-[#101014]/[0.97] px-6 pt-7 pb-5 shadow-[-30px_0_80px_rgba(0,0,0,0.55)]">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 className="line-clamp-2 font-display text-[22px] leading-tight font-bold text-white">{item.title}</h3>
@@ -2312,10 +2763,12 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
                       {ep.number}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[14.5px] font-semibold text-white">{ep.title}</div>
-                      {ep.overview && (
-                        <div className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-white/55">{ep.overview}</div>
-                      )}
+                      <div className="truncate text-[14.5px] font-semibold text-white">{episodeTitle(ep)}</div>
+                      <div
+                        className={`mt-0.5 line-clamp-2 text-[12px] leading-snug text-white/55 ${ep.overview?.trim() ? '' : 'italic'}`}
+                      >
+                        {episodeOverview(ep)}
+                      </div>
                     </div>
                     {current && (
                       <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#0e0e11]">

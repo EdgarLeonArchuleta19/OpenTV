@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
-  Captions,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,7 +14,6 @@ import type {
   Episode,
   InstalledPlugin,
   MediaItem,
-  PlaybackPrefs,
   SourcePrefs,
   StreamSource,
   TitleDetail,
@@ -26,17 +24,19 @@ import { mergeSeasonEpisodes } from '../services/tmdbDetail';
 import { peekLocalized } from '../services/localize';
 import { getSourceSearch, type SourceSearch } from '../services/sourceSearch';
 import { formatDuration, localizedGenres } from '../services/locales';
-import { rankSources, runtimeMinutesOf } from '../services/sourceRanker';
+import { forTitle, rankSources, runtimeMinutesOf } from '../services/sourceRanker';
 import { desktopApi, resizedImageUrl } from '../services/tauri';
 import { isLiteMode } from '../services/liteMode';
 import { PosterCard, ScrollRow, SourcePickerModal, useDragScroll } from '../components/CommonComponents';
+import { EpisodeThumb } from '../components/EpisodeThumb';
+import { episodeOverview, episodeTitle } from '../services/episodeDisplay';
+import { isFinished, resumeEpisodeOf } from '../services/continueWatching';
 
 interface DetailScreenProps {
   initialItem: MediaItem;
   plugins: InstalledPlugin[];
   hasSourcePlugins: boolean;
   sourcePrefs: SourcePrefs;
-  playbackPrefs: PlaybackPrefs;
   inMyList: boolean;
   isFavorite: boolean;
   watchProgress: WatchProgress[];
@@ -45,7 +45,6 @@ interface DetailScreenProps {
   onBack: () => void;
   onToggleMyList: (item: MediaItem) => void;
   onToggleFavorite: (item: MediaItem) => void;
-  onUpdatePlayback: (fn: (cur: PlaybackPrefs) => PlaybackPrefs) => void;
   onOpenPlugins: () => void;
   onOpenRelated: (item: MediaItem) => void;
   onPlayStream: (
@@ -85,7 +84,6 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   plugins,
   hasSourcePlugins,
   sourcePrefs,
-  playbackPrefs,
   inMyList,
   isFavorite,
   watchProgress,
@@ -93,7 +91,6 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   onBack,
   onToggleMyList,
   onToggleFavorite,
-  onUpdatePlayback,
   onOpenPlugins,
   onOpenRelated,
   onPlayStream,
@@ -128,7 +125,6 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
     return () => document.removeEventListener('mousedown', onDown);
   }, [seasonSelectOpen]);
   const [synopsisOpen, setSynopsisOpen] = useState(false);
-  const [langDialogOpen, setLangDialogOpen] = useState(false);
 
   const [sources, setSources] = useState<StreamSource[]>([]);
   const [loadingSources, setLoadingSources] = useState(false);
@@ -143,7 +139,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
   // Esc closes the open overlay first (capture phase, before App's "leave the title" shortcut).
   // An open filter list inside the source picker handles its own Esc.
-  const overlayOpen = pickerOpen || synopsisOpen || langDialogOpen || seasonSelectOpen;
+  const overlayOpen = pickerOpen || synopsisOpen || seasonSelectOpen;
   useEffect(() => {
     if (!overlayOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -154,13 +150,12 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       if (pickerOpen) {
         setPickerOpen(false);
         stopWatching();
-      } else if (langDialogOpen) setLangDialogOpen(false);
-      else if (synopsisOpen) setSynopsisOpen(false);
+      } else if (synopsisOpen) setSynopsisOpen(false);
       else setSeasonSelectOpen(false);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [langDialogOpen, overlayOpen, pickerOpen, seasonSelectOpen, stopWatching, synopsisOpen]);
+  }, [overlayOpen, pickerOpen, seasonSelectOpen, stopWatching, synopsisOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -186,6 +181,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   }, [initialItem.id]);
 
   const item = detail.item;
+
   const lite = isLiteMode();
   // Lite mode skips the big backdrop: the title opens with text only.
   const artSrc = useMemo(
@@ -196,22 +192,29 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   const posterSrc = useMemo(() => (lite ? resizedImageUrl(item.poster, 400) : ''), [item.poster, lite]);
   const genres = useMemo(() => localizedGenres(item.genres, 6), [item.genres]);
 
-  const defaultEpisode = useMemo(() => {
+  // Episode to resume: the one played last (any number), or the next one after a finished
+  // episode. "Seguir viendo" passes its card's episode explicitly (`resumeEpisode`).
+  const resumeTarget = useMemo(() => {
     if (item.type === 'movie') return null;
+    const ordered = [...detail.episodes].sort((a, b) => a.season - b.season || a.number - b.number);
+    const computed = resumeEpisodeOf(watchProgress, item.id, ordered);
     if (resumeEpisode?.season) {
       const wanted = detail.episodes.find((e) => e.season === resumeEpisode.season && e.number === resumeEpisode.episode);
-      if (wanted) return wanted;
+      // Same episode as the rule's pick keeps its "Siguiente" flag (a "Seguir viendo" up-next card).
+      if (wanted) return computed?.episode === wanted ? computed : { episode: wanted, next: false };
     }
-    const saved = watchProgress.find(
-      (w) => w.itemId === item.id && !(w.durationMs > 60_000 && w.positionMs / w.durationMs >= 0.92),
-    );
+    return computed;
+  }, [detail.episodes, item.id, item.type, resumeEpisode, watchProgress]);
+
+  const defaultEpisode = useMemo(() => {
+    if (item.type === 'movie') return null;
     return (
-      detail.episodes.find((e) => saved && e.season === saved.season && e.number === saved.episode) ||
+      resumeTarget?.episode ||
       detail.episodes.find((e) => e.season === selectedSeason) ||
       detail.episodes[0] ||
       null
     );
-  }, [detail.episodes, item.id, item.type, resumeEpisode, selectedSeason, watchProgress]);
+  }, [detail.episodes, item.type, resumeTarget, selectedSeason]);
 
   const activeProgress = useMemo(
     () =>
@@ -223,16 +226,39 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
     [defaultEpisode, item.id, watchProgress],
   );
   const canResume = Boolean(
-    activeProgress &&
-      activeProgress.positionMs > 15_000 &&
-      activeProgress.durationMs > 60_000 &&
-      activeProgress.positionMs / activeProgress.durationMs < 0.92,
+    activeProgress && activeProgress.positionMs > 15_000 && activeProgress.durationMs > 60_000 && !isFinished(activeProgress),
   );
 
   const seasonEpisodes = useMemo(
     () => detail.episodes.filter((e) => e.season === selectedSeason),
     [detail.episodes, selectedSeason],
   );
+
+  // On open, bring the resume episode into view once: switch to its season, then center its
+  // card in the row. Later season changes by the viewer are left alone.
+  const focusedResumeRef = useRef('');
+  const switchedSeasonRef = useRef('');
+  useEffect(() => {
+    const target = resumeTarget?.episode;
+    if (!target) return;
+    const key = `${item.id}:${target.season}:${target.number}`;
+    if (focusedResumeRef.current === key) return;
+    if (selectedSeason !== target.season) {
+      if (switchedSeasonRef.current !== key && detail.seasons.includes(target.season)) {
+        switchedSeasonRef.current = key;
+        setSelectedSeason(target.season);
+      }
+      return;
+    }
+    const row = epRowRef.current;
+    const card = row?.querySelector<HTMLElement>(`[data-ep="${target.season}-${target.number}"]`);
+    if (!row || !card) return;
+    focusedResumeRef.current = key;
+    const rowRect = row.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const left = row.scrollLeft + (cardRect.left - rowRect.left) - (row.clientWidth - cardRect.width) / 2;
+    row.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+  }, [resumeTarget, selectedSeason, seasonEpisodes, item.id, detail.seasons]);
 
   // TMDB episodes load per season: fetch the selected one if missing, then prefetch the next
   // one in the background (so "next episode" in the player can cross into it).
@@ -295,7 +321,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
     setLoadingSources(!search.done);
     return new Promise((resolve) => {
       unwatchRef.current = search.subscribe((st) => {
-        const ranked = rankSources(st.raw, sourcePrefs, ep !== null, undefined, runtimeMinutesOf(item, ep));
+        const ranked = rankSources(st.raw, forTitle(sourcePrefs, item), ep !== null, undefined, runtimeMinutesOf(item, ep));
         setSources(ranked);
         const done = st.stremioDone && st.jsDone;
         setLoadingSources(!done);
@@ -313,7 +339,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
   const triggerPlay = (ep: Episode | null, forcePicker: boolean) => {
     if (!hasSourcePlugins) {
-      onToast('Para reproducir, agrega un plugin de fuentes en Plugins.');
+      onToast('Para reproducir, agrega una fuente en Fuentes.');
       return;
     }
     setPickerEp(ep);
@@ -329,7 +355,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
   const triggerDownload = async (ep: Episode | null) => {
     if (!hasSourcePlugins) {
-      onToast('Agrega un plugin de fuentes en Plugins para descargar');
+      onToast('Agrega una fuente en Fuentes para descargar');
       return;
     }
     onToast('Preparando descarga…');
@@ -339,7 +365,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       onToast('No hay fuentes disponibles para descargar');
       return;
     }
-    const sub = ep ? `T${ep.season} · E${ep.number} ${ep.title}` : item.year;
+    const sub = ep ? `T${ep.season} · E${ep.number} ${episodeTitle(ep)}` : item.year;
     const res = await desktopApi.service<{ returnValue?: boolean }>('downloadStart', {
       targetId: `${item.id}_${ep ? ep.id : 'movie'}`,
       itemId: item.id,
@@ -380,7 +406,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
         type="button"
         onClick={onBack}
         aria-label="Volver"
-        className="fixed top-[50px] left-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/70 text-fg backdrop-blur-xl transition hover:border-fg/40 hover:bg-fg/15 cursor-pointer"
+        className="fixed top-[50px] left-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/[0.93] text-fg transition hover:border-fg/40 hover:bg-[color-mix(in_srgb,var(--ot-text)_15%,var(--ot-surface))] cursor-pointer"
       >
         <ChevronLeft className="h-5 w-5" />
       </button>
@@ -491,24 +517,23 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
         <div className="mt-7 flex flex-wrap items-center gap-2.5">
           {!hasSourcePlugins ? (
             <div className="flex flex-wrap items-center gap-4 rounded-[16px] border border-fg/10 bg-fg/[0.07] py-2 pr-2.5 pl-5">
-              <span className="text-[14.5px] text-fg/85">Para reproducir, agrega un plugin de fuentes.</span>
+              <span className="text-[14.5px] text-fg/85">Para reproducir, agrega una fuente.</span>
               <button
                 type="button"
                 onClick={onOpenPlugins}
                 style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
                 className="h-10 rounded-xl px-4 text-[13.5px] font-bold transition hover:brightness-90 cursor-pointer"
               >
-                Ir a Plugins
+                Ir a Fuentes
               </button>
             </div>
           ) : (
             <>
-              {/* Joined Split Button: [▶ Reproducir / Reanudar | ⇄ Cambiar fuente] */}
-              <div className="inline-flex items-stretch">
-                <button
+              {/* [▶ Reproducir / Reanudar]  [☰ Fuentes] */}
+              <button
                   type="button"
                   onClick={() => triggerPlay(defaultEpisode, false)}
-                  className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-l-[14px] border border-r-0 border-fg/[0.09] bg-fg/[0.06] pr-5 pl-6 text-[15px] font-bold text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
+                  className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-[14px] border border-fg/[0.09] bg-fg/[0.06] pr-5 pl-6 text-[15px] font-bold text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
                 >
                   <Play className="h-5 w-5 fill-current" />
                   <span>
@@ -532,25 +557,15 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     </span>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => triggerPlay(defaultEpisode, true)}
-                  title="Cambiar fuente"
-                  aria-label="Cambiar fuente"
-                  className="flex h-[48px] w-[46px] items-center justify-center rounded-r-[14px] border border-fg/[0.09] bg-fg/[0.06] text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
-                >
-                  <ListFilter className="h-4 w-4" />
-                </button>
-              </div>
 
-              {/* Idioma y subtítulos (`ficha.jpg`) */}
+              {/* Cambiar fuentes: every source with its language, quality and subtitles */}
               <button
                 type="button"
-                onClick={() => setLangDialogOpen(true)}
+                onClick={() => triggerPlay(defaultEpisode, true)}
                 className="flex h-[48px] items-center gap-2.5 rounded-[14px] border border-fg/[0.09] bg-fg/[0.06] px-5 text-[14.5px] font-semibold text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
               >
-                <Captions className="h-4 w-4" />
-                <span>Idioma y subtítulos</span>
+                <ListFilter className="h-4 w-4" />
+                <span>Cambiar fuentes</span>
               </button>
             </>
           )}
@@ -654,7 +669,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                   type="button"
                   aria-label="Episodios anteriores"
                   onClick={() => epRowRef.current?.scrollBy({ left: -640, behavior: 'smooth' })}
-                  className="absolute top-1/2 left-1 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/90 light:bg-surface/95 text-fg opacity-0 shadow-xl backdrop-blur-md transition hover:bg-fg/20 group-hover/ep:opacity-100 cursor-pointer"
+                  className="absolute top-1/2 left-1 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/95 light:bg-surface/95 text-fg opacity-0 shadow-xl transition hover:bg-[color-mix(in_srgb,var(--ot-text)_20%,var(--ot-surface))] group-hover/ep:opacity-100 cursor-pointer"
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </button>
@@ -674,11 +689,17 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     (w) => w.itemId === item.id && w.season === ep.season && w.episode === ep.number,
                   );
                   const pct = prog && prog.durationMs > 0 ? Math.min(100, (prog.positionMs / prog.durationMs) * 100) : 0;
+                  const isResume =
+                    resumeTarget?.episode.season === ep.season && resumeTarget.episode.number === ep.number;
+                  const resumeBadge = isResume ? (resumeTarget.next ? 'Siguiente' : 'Continuar') : '';
+                  const resumeRing = isResume ? { boxShadow: '0 0 0 2px var(--ot-accent)' } : undefined;
                   if (lite) {
                     // Lite mode: same horizontal row of cards, designed without a picture.
                     return (
                       <div
                         key={ep.id}
+                        data-ep={`${ep.season}-${ep.number}`}
+                        style={resumeRing}
                         onClick={() => triggerPlay(ep, false)}
                         className="group relative flex min-h-[148px] w-[clamp(240px,22vw,320px)] shrink-0 cursor-pointer flex-col gap-2 overflow-hidden rounded-[16px] border border-fg/[0.08] bg-fg/[0.04] p-4 select-none transition hover:border-fg/20 hover:bg-fg/[0.08]"
                       >
@@ -689,6 +710,9 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                           >
                             Episodio {ep.number}
                           </span>
+                          {resumeBadge && (
+                            <span className="rounded-md bg-fg px-2 py-0.5 text-[11px] font-bold text-page">{resumeBadge}</span>
+                          )}
                           <button
                             type="button"
                             title="Elegir fuente"
@@ -704,10 +728,12 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                             <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                           </span>
                         </div>
-                        <span className="line-clamp-1 text-[15px] font-semibold text-fg">{ep.title}</span>
-                        {ep.overview && (
-                          <p className="line-clamp-3 text-[12.5px] leading-snug text-fg/55 light:text-muted">{ep.overview}</p>
-                        )}
+                        <span className="line-clamp-1 text-[15px] font-semibold text-fg">{episodeTitle(ep)}</span>
+                        <p
+                          className={`line-clamp-3 text-[12.5px] leading-snug text-fg/55 light:text-muted ${ep.overview?.trim() ? '' : 'italic'}`}
+                        >
+                          {episodeOverview(ep)}
+                        </p>
                         {pct > 2 && (
                           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-fg/15">
                             <div style={{ width: `${pct}%`, backgroundColor: 'var(--ot-accent)' }} className="h-full" />
@@ -720,18 +746,21 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                   return (
                     <div
                       key={ep.id}
+                      data-ep={`${ep.season}-${ep.number}`}
+                      style={resumeRing}
                       onClick={() => triggerPlay(ep, false)}
                       className="group flex w-[clamp(240px,22vw,320px)] shrink-0 cursor-pointer flex-col overflow-hidden rounded-[16px] border border-fg/[0.08] bg-fg/[0.04] select-none transition hover:border-fg/20 hover:bg-fg/[0.09]"
                     >
                       <div className="relative aspect-video w-full overflow-hidden bg-elev">
-                        {thumb && (
-                          <img
-                            src={thumb}
-                            alt={ep.title}
-                            loading="lazy"
-                            draggable={false}
-                            className="pointer-events-none h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                          />
+                        <EpisodeThumb
+                          src={thumb}
+                          label={`T${ep.season} · E${ep.number}`}
+                          imgClassName="transition duration-300 group-hover:scale-[1.03]"
+                        />
+                        {resumeBadge && (
+                          <span className="absolute top-2 left-2 z-10 rounded-md bg-black/80 px-2 py-0.5 text-[11.5px] font-bold text-white">
+                            {resumeBadge}
+                          </span>
                         )}
                         <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
                           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm">
@@ -747,7 +776,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                       <div className="flex flex-1 flex-col gap-1 p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[15px] font-semibold text-fg">
-                            {ep.number}. {ep.title}
+                            {ep.number}. {episodeTitle(ep)}
                           </span>
                           <button
                             type="button"
@@ -761,9 +790,11 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                             <ListFilter className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        {ep.overview && (
-                          <p className="line-clamp-2 text-[12.5px] leading-snug text-fg/55 light:text-muted">{ep.overview}</p>
-                        )}
+                        <p
+                          className={`line-clamp-2 text-[12.5px] leading-snug text-fg/55 light:text-muted ${ep.overview?.trim() ? '' : 'italic'}`}
+                        >
+                          {episodeOverview(ep)}
+                        </p>
                       </div>
                     </div>
                   );
@@ -775,7 +806,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                   type="button"
                   aria-label="Siguientes episodios"
                   onClick={() => epRowRef.current?.scrollBy({ left: 640, behavior: 'smooth' })}
-                  className="absolute top-1/2 right-1 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/90 light:bg-surface/95 text-fg opacity-0 shadow-xl backdrop-blur-md transition hover:bg-fg/20 group-hover/ep:opacity-100 cursor-pointer"
+                  className="absolute top-1/2 right-1 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/95 light:bg-surface/95 text-fg opacity-0 shadow-xl transition hover:bg-[color-mix(in_srgb,var(--ot-text)_20%,var(--ot-surface))] group-hover/ep:opacity-100 cursor-pointer"
                 >
                   <ChevronRight className="h-5 w-5" />
                 </button>
@@ -789,18 +820,15 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
 
       {/* "Quizás te guste" below the fold on series; visible on scroll */}
       {detail.related.length > 0 && (
-        <div
-          style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
-          className="relative z-10 mt-10 pb-16"
-        >
-          <ScrollRow title="Quizás te guste" noGutter>
+        <div className="relative z-10 mt-10 pb-16">
+          <ScrollRow title="Quizás te guste">
             {detail.related.map((rel) => (
               <PosterCard
                 key={rel.id}
                 item={rel}
                 compact
                 captionMode="title"
-                onClick={() => onOpenRelated(rel)}
+                onSelect={onOpenRelated}
               />
             ))}
           </ScrollRow>
@@ -828,140 +856,6 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               </button>
             </div>
             <p className="text-[15px] leading-relaxed text-fg/85">{item.synopsis}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Audio y subtítulos Dialog (`SelectSubTitleAndAudioDialog` from Detail screen) */}
-      {langDialogOpen && (
-        <div
-          onClick={() => setLangDialogOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="ot-fade-up w-full max-w-[580px] space-y-5 rounded-[24px] border border-fg/10 bg-surface p-7 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-[22px] font-bold text-fg">Audio y subtítulos</h3>
-              <button
-                type="button"
-                onClick={() => setLangDialogOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-fg/65 hover:bg-fg/10 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-[14.5px] font-medium text-fg/75">Audio preferido</span>
-                <div className="inline-flex gap-1 rounded-xl bg-fg/[0.06] p-1">
-                  {([['es', 'Español'], ['pt', 'Portugués'], ['en', 'Inglés']] as const).map(([id, lbl]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onUpdatePlayback((p) => ({ ...p, preferredAudio: id }))}
-                      style={
-                        playbackPrefs.preferredAudio === id
-                          ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }
-                          : undefined
-                      }
-                      className={`rounded-lg px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer ${
-                        playbackPrefs.preferredAudio === id ? '' : 'text-fg/70 hover:text-fg'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-[14.5px] font-medium text-fg/75">Subtítulos</span>
-                <div className="inline-flex gap-1 rounded-xl bg-fg/[0.06] p-1">
-                  {([false, true] as const).map((on) => (
-                    <button
-                      key={String(on)}
-                      type="button"
-                      onClick={() => onUpdatePlayback((p) => ({ ...p, subtitlesEnabled: on }))}
-                      style={
-                        playbackPrefs.subtitlesEnabled === on
-                          ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }
-                          : undefined
-                      }
-                      className={`rounded-lg px-4 py-1.5 text-[13px] font-semibold cursor-pointer ${
-                        playbackPrefs.subtitlesEnabled === on ? '' : 'text-fg/70 hover:text-fg'
-                      }`}
-                    >
-                      {on ? 'Sí' : 'No'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-[14.5px] font-medium text-fg/75">Idioma de subtítulos</span>
-                <div className="inline-flex gap-1 rounded-xl bg-fg/[0.06] p-1">
-                  {([['es', 'Español'], ['pt', 'Portugués'], ['en', 'Inglés']] as const).map(([id, lbl]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onUpdatePlayback((p) => ({ ...p, preferredSubLang: id }))}
-                      style={
-                        playbackPrefs.preferredSubLang === id
-                          ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }
-                          : undefined
-                      }
-                      className={`rounded-lg px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer ${
-                        playbackPrefs.preferredSubLang === id ? '' : 'text-fg/70 hover:text-fg'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-[14.5px] font-medium text-fg/75">Tamaño</span>
-                <div className="inline-flex gap-1 rounded-xl bg-fg/[0.06] p-1">
-                  {([[18, 'Pequeño'], [22, 'Normal'], [28, 'Grande']] as const).map(([sz, lbl]) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() =>
-                        onUpdatePlayback((p) => ({ ...p, subtitleStyle: { ...p.subtitleStyle, sizePx: sz } }))
-                      }
-                      style={
-                        playbackPrefs.subtitleStyle.sizePx === sz
-                          ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }
-                          : undefined
-                      }
-                      className={`rounded-lg px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer ${
-                        playbackPrefs.subtitleStyle.sizePx === sz ? '' : 'text-fg/70 hover:text-fg'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setLangDialogOpen(false);
-                  onToast('Preferencias de audio y subtítulos guardadas');
-                }}
-                style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-                className="rounded-xl px-6 py-2 text-[14px] font-bold cursor-pointer"
-              >
-                Listo
-              </button>
-            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 package com.techpoint.opentv.ui.components
 
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -107,6 +108,8 @@ fun OpenTvImage(
     // Fill behind the picture; logos with transparency pass Color.Transparent so they keep
     // their tile color (the card surface is white in the light theme).
     background: Color = OpenTvColors.CardSurface,
+    /** Called when the picture cannot be loaded (dead URL, offline). */
+    onError: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val widthPx = liteWidth(targetWidthPx, LocalOpenTvUi.current.liteMode)
@@ -127,7 +130,55 @@ fun OpenTvImage(
         contentDescription = contentDescription,
         contentScale = contentScale,
         modifier = modifier.background(background),
+        onError = onError?.let { cb -> { _ -> cb() } },
     )
+}
+
+/**
+ * Episode still that falls back to the generic OpenTV artwork (logo + "T1 · E3") when the
+ * episode has no picture or it fails to load. Fills its parent box.
+ */
+@Composable
+fun EpisodeThumb(
+    url: String?,
+    label: String,
+    modifier: Modifier = Modifier,
+    targetWidthPx: Int = 320,
+) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (!url.isNullOrBlank() && !failed) {
+        OpenTvImage(
+            url = url,
+            contentDescription = null,
+            targetWidthPx = targetWidthPx,
+            modifier = modifier,
+            onError = { failed = true },
+        )
+        return
+    }
+    Column(
+        modifier = modifier.background(OpenTvColors.Ink800),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_opentv_logo),
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(OpenTvColors.Content),
+            contentDescription = null,
+            modifier = Modifier.size(26.dp).alpha(0.26f),
+        )
+        if (label.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label.uppercase(),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                color = OpenTvColors.TextMuted,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /**
@@ -348,7 +399,7 @@ fun ContinueWatchingCard(
                 )
                 if (entry.season > 0 && entry.episode > 0) {
                     Text(
-                        text = "T${entry.season} · E${entry.episode}" +
+                        text = (if (entry.upNext) "Siguiente · " else "") + "T${entry.season} · E${entry.episode}" +
                             if (entry.episodeTitle.isNotBlank()) " · ${entry.episodeTitle}" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xB8FFFFFF),
@@ -855,7 +906,7 @@ fun SourcePickerDialog(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         loading && sources.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Buscando fuentes en tus plugins…", style = MaterialTheme.typography.bodyLarge)
+                            Text("Buscando en tus fuentes…", style = MaterialTheme.typography.bodyLarge)
                         }
                         filtered.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
@@ -1072,10 +1123,11 @@ private fun PickerSourceRow(
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
     val hasQuality = source.quality != "unknown"
-    val size = SourceRanker.formatSize(source.sizeBytes)
+    // The plugin's own text is the row: file / release name big, the rest as sent (same as PC).
+    val text = remember(source.id) { SourceRanker.sourceDisplayText(source) }
 
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxWidth()
@@ -1100,8 +1152,9 @@ private fun PickerSourceRow(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(74.dp)
-                .height(44.dp)
+                .padding(top = 2.dp)
+                .width(70.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(if (hasQuality) OpenTvColors.Content else OpenTvColors.Content.copy(alpha = 0x1A / 255f)),
         ) {
@@ -1109,58 +1162,41 @@ private fun PickerSourceRow(
                 text = SourceRanker.qualityLabel(source),
                 color = if (hasQuality) OpenTvColors.OnContent else OpenTvColors.TextSecondary,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
             )
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (isRecommended) {
                 Text(
-                    text = SourceRanker.plainLanguageLabel(source),
-                    color = OpenTvColors.Content,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
+                    text = "Recomendada",
+                    color = Color(0xFF0E0E11),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier
+                        .padding(bottom = 2.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(OpenTvColors.MintGreen)
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
                 )
-                if (isRecommended) {
-                    Text(
-                        text = "Recomendada",
-                        color = Color(0xFF0E0E11),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(OpenTvColors.MintGreen)
-                            .padding(horizontal = 9.dp, vertical = 2.dp),
-                    )
-                }
             }
             Text(
-                text = SourceRanker.sourceDetailLine(source),
-                color = OpenTvColors.TextMuted,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = text.main,
+                color = OpenTvColors.Content,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
             )
+            text.details.forEach { line ->
+                Text(
+                    text = line,
+                    color = OpenTvColors.TextMuted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                )
+            }
         }
-
-        if (size.isNotBlank()) {
-            Text(size, color = OpenTvColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
-        }
-        Text(
-            text = SourceRanker.typeLabel(source),
-            color = if (source.isDirect) OpenTvColors.Content else OpenTvColors.TextSecondary,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.5.sp,
-            maxLines = 1,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(OpenTvColors.Content.copy(alpha = if (source.isDirect) 0x1F / 255f else 0x0D / 255f))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
     }
 }
 

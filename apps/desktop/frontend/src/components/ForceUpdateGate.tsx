@@ -80,7 +80,7 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
         </div>
 
         <p className="mt-4 text-[14.5px] leading-relaxed text-fg/75">
-          Para garantizar seguridad, compatibilidad de plugins y la mejor reproducción, OpenTV requiere usar siempre la
+          Para garantizar seguridad, compatibilidad de fuentes y la mejor reproducción, OpenTV requiere usar siempre la
           versión más reciente. Esta versión (<span className="font-semibold text-fg">v{currentVersion}</span>) ya
           no puede continuar ejecutándose.
         </p>

@@ -73,6 +73,13 @@ describe('mediaCompat hybrid PC engine helpers', () => {
     );
   });
 
+  it('adds the burned bitmap subtitle track only when one is chosen', () => {
+    const base = 'http://127.0.0.1:8910/compat/abc.mp4';
+    expect(buildCompatStreamUrl(base, 10, 0, 'transcode', 1)).toBe(`${base}?start=10&audio=0&mode=transcode&burn=1`);
+    expect(buildCompatStreamUrl(base, 10, 0, 'transcode', 0)).toBe(`${base}?start=10&audio=0&mode=transcode&burn=0`);
+    expect(buildCompatStreamUrl(base, 10, 0, 'copy', null)).toBe(`${base}?start=10&audio=0&mode=copy`);
+  });
+
   it('detects HLS by extension, proxy path or resolver sniffing', () => {
     expect(isHlsUrl('https://cdn.example/live/index.m3u8?token=1')).toBe(true);
     expect(isHlsUrl('http://127.0.0.1:8910/hls/abc/Zm9v')).toBe(true);

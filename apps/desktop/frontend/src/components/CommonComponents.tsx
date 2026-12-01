@@ -3,16 +3,12 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Play, X } from 'lucide-r
 import type { MediaItem, StreamSource, WatchProgress } from '../types/models';
 import { formatContinueSubtitle } from '../services/locales';
 import {
-  formatBytes,
-  isDirectSource,
   matchesLangFilter,
   matchesQualityFilter,
   matchesTypeFilter,
   pickerFilterOptions,
-  plainLanguageLabel,
   qualityLabel,
-  sourceDetailLine,
-  typeLabel,
+  sourceDisplayText,
   type PickerOption,
 } from '../services/sourceRanker';
 import { prefetchImage, resizedImageUrl } from '../services/tauri';
@@ -119,8 +115,10 @@ export const PosterCard: React.FC<{
   compact?: boolean;
   fluid?: boolean;
   captionMode?: 'none' | 'title' | 'full';
-  onClick: () => void;
-}> = React.memo(({ item, compact = false, fluid = false, captionMode = 'none', onClick }) => {
+  onClick?: () => void;
+  /** Stable alternative to `onClick` that receives the item, so memoized cards skip re-renders. */
+  onSelect?: (item: MediaItem) => void;
+}> = React.memo(({ item, compact = false, fluid = false, captionMode = 'none', onClick, onSelect }) => {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const src = useMemo(() => resizedImageUrl(item.poster, compact ? 300 : 400), [item.poster, compact]);
@@ -137,12 +135,14 @@ export const PosterCard: React.FC<{
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => (onSelect ? onSelect(item) : onClick?.())}
       onPointerEnter={() => prefetchImage(item.backdrop || item.poster, 1280)}
       onFocus={() => prefetchImage(item.backdrop || item.poster, 1280)}
       className={`group relative flex shrink-0 flex-col text-left select-none transition-transform duration-200 hover:z-20 hover:scale-[1.04] focus:outline-none cursor-pointer ${widthClass}`}
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-surface-alt ring-1 ring-inset ring-fg/[0.07] transition-shadow duration-200 group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.65)] group-hover:ring-fg/25">
+      {/* The hover shadow lives on `.ot-lift-shadow::after` (only its opacity animates). */}
+      <div className="ot-lift-shadow w-full rounded-[14px]">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[14px] bg-surface-alt ring-1 ring-inset ring-fg/[0.07] group-hover:ring-fg/25">
         {hasArt ? (
           <img
             src={src}
@@ -174,13 +174,14 @@ export const PosterCard: React.FC<{
               background:
                 'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.58) 55%, rgba(0,0,0,0) 100%)',
             }}
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 translate-y-2 px-3.5 pt-14 pb-3 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 translate-y-2 px-3.5 pt-14 pb-3 opacity-0 transition-[opacity,translate] duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100"
           >
             <div className="line-clamp-2 text-[14px] leading-[1.28] font-semibold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
               {item.title}
             </div>
           </div>
         )}
+      </div>
       </div>
 
       {captionMode !== 'none' && (
@@ -204,9 +205,12 @@ export const PosterCard: React.FC<{
 export const ContinueCard: React.FC<{
   entry: WatchProgress;
   compact?: boolean;
-  onResume: () => void;
-  onRemove: () => void;
-}> = React.memo(({ entry, compact = false, onResume, onRemove }) => {
+  /** Optional top-left pill badge (e.g. "Nuevo" for recently aired unseen episodes). */
+  badge?: string;
+  /** Receive the entry / item id so the parent can pass stable callbacks (cards stay memoized). */
+  onResume: (entry: WatchProgress) => void;
+  onRemove: (itemId: string) => void;
+}> = React.memo(({ entry, compact = false, badge, onResume, onRemove }) => {
   const [failed, setFailed] = useState(false);
   const src = useMemo(() => resizedImageUrl(entry.backdrop || entry.poster, 520), [entry.backdrop, entry.poster]);
   const pct =
@@ -215,9 +219,11 @@ export const ContinueCard: React.FC<{
 
   return (
     <div className={`group relative shrink-0 select-none ${compact ? 'w-[clamp(210px,18vw,270px)]' : 'w-[clamp(230px,20vw,340px)]'}`}>
+      {/* Lift via transform only; the hover shadow is `.ot-lift-shadow::after` (opacity only). */}
+      <div className="ot-lift-shadow rounded-[14px] transition-transform duration-300 [--ot-lift-shadow:0_22px_50px_rgba(0,0,0,0.6)] group-hover:-translate-y-1">
       <div
-        onClick={onResume}
-        className="relative aspect-video w-full cursor-pointer overflow-hidden rounded-[14px] bg-[#1a1a1f] light:bg-surface-alt ring-1 ring-inset ring-fg/[0.08] transition-all duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.6)] group-hover:ring-fg/20"
+        onClick={() => onResume(entry)}
+        className="relative aspect-video w-full cursor-pointer overflow-hidden rounded-[14px] bg-[#1a1a1f] light:bg-surface-alt ring-1 ring-inset ring-fg/[0.08] group-hover:ring-fg/20"
       >
         {src && !failed ? (
           <img
@@ -239,6 +245,15 @@ export const ContinueCard: React.FC<{
           style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.72), rgba(0,0,0,0) 55%)' }}
         />
 
+        {badge && (
+          <span
+            style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
+            className="absolute top-2.5 left-2.5 rounded-md px-2 py-0.5 text-[11px] font-bold tracking-wide shadow"
+          >
+            {badge}
+          </span>
+        )}
+
         {/* Centered play circle on hover */}
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="flex h-12 w-12 scale-90 items-center justify-center rounded-full bg-white/92 text-[#0e0e11] opacity-0 shadow-xl transition duration-200 group-hover:scale-100 group-hover:opacity-100">
@@ -258,13 +273,14 @@ export const ContinueCard: React.FC<{
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onRemove();
+            onRemove(entry.itemId);
           }}
           title="Quitar de Seguir viendo"
           className="absolute top-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#0e0e11]/75 text-white opacity-0 transition hover:bg-white/25 group-hover:opacity-100 cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
+      </div>
       </div>
 
       {/* Title & remaining subtitle BELOW frame (`cc-title` / `cc-sub`) */}
@@ -280,7 +296,7 @@ export const ContinueCard: React.FC<{
  * Exact OpenTV v1 horizontal carousel row (`05-filas-busqueda-guia.css`):
  * - Aligned cleanly to `--ot-gutter`
  * - Mouse click-and-drag horizontal scrolling (`useDragScroll`) + hover arrows auto-hiding at bounds
- * - Subtle side fade mask (`.ot-row-mask`)
+ * - Subtle side fades (`.ot-row-fade` overlays)
  */
 export const ScrollRow: React.FC<{
   title: string;
@@ -297,6 +313,17 @@ export const ScrollRow: React.FC<{
     setAtStart(el.scrollLeft <= 4);
     setAtEnd(el.scrollLeft >= el.scrollWidth - el.clientWidth - 4);
   }, [ref]);
+
+  // Scroll events fire many times per frame while dragging/smooth-scrolling: measure once per frame.
+  const syncRafRef = useRef(0);
+  const onRowScroll = useCallback(() => {
+    if (syncRafRef.current) return;
+    syncRafRef.current = requestAnimationFrame(() => {
+      syncRafRef.current = 0;
+      syncBounds();
+    });
+  }, [syncBounds]);
+  useEffect(() => () => cancelAnimationFrame(syncRafRef.current), []);
 
   // Re-measure only when the number of cards changes: depending on `children` re-ran this
   // (a forced layout read + listener churn) for every row on every parent render.
@@ -333,7 +360,7 @@ export const ScrollRow: React.FC<{
             type="button"
             aria-label="Anterior"
             onClick={() => scroll(-1)}
-            className="absolute top-1/2 left-1 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/88 light:bg-surface/95 text-fg opacity-0 shadow-[0_10px_30px_rgba(0,0,0,0.55)] backdrop-blur-md transition duration-200 hover:scale-105 hover:bg-fg/20 group-hover/row:opacity-100 cursor-pointer"
+            className="absolute top-1/2 left-1 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/95 light:bg-surface/95 text-fg opacity-0 shadow-[0_10px_30px_rgba(0,0,0,0.55)] transition duration-200 hover:scale-105 hover:bg-[color-mix(in_srgb,var(--ot-text)_20%,var(--ot-surface))] group-hover/row:opacity-100 cursor-pointer"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -341,22 +368,26 @@ export const ScrollRow: React.FC<{
 
         <div
           ref={ref}
-          onScroll={syncBounds}
+          onScroll={onRowScroll}
           onMouseDown={onMouseDown}
           onClickCapture={onClickCapture}
-          className={`ot-no-scrollbar ot-row-mask flex gap-[clamp(12px,1.2vw,20px)] overflow-x-auto px-4 py-3 ${
+          className={`ot-no-scrollbar flex gap-[clamp(12px,1.2vw,20px)] overflow-x-auto px-4 py-3 ${
             dragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
           {children}
         </div>
 
+        {/* Side fades as overlays (a mask on the scroller itself forced repaints while scrolling). */}
+        <div aria-hidden className="ot-row-fade pointer-events-none absolute inset-y-0 left-0 z-[25] w-[18px]" />
+        <div aria-hidden className="ot-row-fade ot-row-fade-end pointer-events-none absolute inset-y-0 right-0 z-[25] w-[18px]" />
+
         {!atEnd && (
           <button
             type="button"
             aria-label="Siguiente"
             onClick={() => scroll(1)}
-            className="absolute top-1/2 right-1 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/88 light:bg-surface/95 text-fg opacity-0 shadow-[0_10px_30px_rgba(0,0,0,0.55)] backdrop-blur-md transition duration-200 hover:scale-105 hover:bg-fg/20 group-hover/row:opacity-100 cursor-pointer"
+            className="absolute top-1/2 right-1 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-fg/15 bg-[#16161a]/95 light:bg-surface/95 text-fg opacity-0 shadow-[0_10px_30px_rgba(0,0,0,0.55)] transition duration-200 hover:scale-105 hover:bg-[color-mix(in_srgb,var(--ot-text)_20%,var(--ot-surface))] group-hover/row:opacity-100 cursor-pointer"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
@@ -566,14 +597,16 @@ export const SourcePickerModal: React.FC<{
         {/* Source list */}
         <div className="ot-scroll flex-1 overflow-y-auto px-5 py-4">
           {loading && sources.length === 0 ? (
-            <div className="py-16 text-center text-fg/60">Buscando fuentes en tus plugins…</div>
+            <div className="py-16 text-center text-fg/60">Buscando en tus fuentes…</div>
           ) : filtered.length === 0 ? (
             <div className="py-16 text-center text-fg/60">
               {sources.length === 0 ? 'No se encontraron fuentes.' : 'No hay fuentes con esos filtros.'}
             </div>
           ) : (
             <div className="space-y-1.5">
-              {recommended && <SourceRow source={recommended} isRecommended onClick={() => onSelect(recommended)} />}
+              {recommended && (
+                <SourceRow source={recommended} isRecommended onClick={() => onSelect(recommended)} />
+              )}
               {others.length > 0 && (
                 <div className="flex items-baseline justify-between px-3 pt-3 pb-1">
                   <span className="text-[14px] font-bold text-fg/85">Más opciones</span>
@@ -626,48 +659,43 @@ const SourceRow: React.FC<{ source: StreamSource; isRecommended: boolean; onClic
 }) => {
   const quality = qualityLabel(source);
   const hasQuality = source.quality !== 'unknown';
-  const size = formatBytes(source.sizeBytes);
-  const isDirect = isDirectSource(source);
+  // The plugin's own text is the row: file / release name big, the rest as sent.
+  const { main, details } = useMemo(() => sourceDisplayText(source), [source]);
 
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`group flex w-full items-center gap-4 rounded-2xl border px-4 py-3.5 text-left transition cursor-pointer ${
+      className={`group flex w-full items-start gap-4 rounded-2xl border px-4 py-3.5 text-left transition cursor-pointer ${
         isRecommended
           ? 'border-[#7ee2a8]/30 bg-[#7ee2a8]/[0.06] hover:bg-[#7ee2a8]/[0.11]'
           : 'border-transparent hover:bg-fg/[0.06]'
       }`}
     >
       <div
-        className={`flex h-11 w-[74px] shrink-0 items-center justify-center rounded-xl text-[15px] font-extrabold ${
+        className={`mt-0.5 flex h-10 w-[70px] shrink-0 items-center justify-center rounded-xl text-[14.5px] font-extrabold ${
           hasQuality ? 'bg-fg text-page' : 'bg-fg/10 text-fg/70'
         }`}
       >
         {quality}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-[16px] font-semibold text-fg">{plainLanguageLabel(source)}</span>
-          {isRecommended && (
-            <span className="shrink-0 rounded-full bg-[#7ee2a8] px-2.5 py-0.5 text-[11.5px] font-bold text-[#0e0e11]">
-              Recomendada
-            </span>
-          )}
-        </div>
-        <div className="mt-0.5 truncate text-[12.5px] text-fg/45 light:text-muted">{sourceDetailLine(source)}</div>
+        {isRecommended && (
+          <span className="mb-1 inline-block rounded-full bg-[#7ee2a8] px-2.5 py-0.5 text-[11.5px] font-bold text-[#0e0e11]">
+            Recomendada
+          </span>
+        )}
+        <p className="text-[15px] leading-snug font-semibold break-words text-fg [overflow-wrap:anywhere]">{main}</p>
+        {details.map((line, i) => (
+          <p
+            key={i}
+            className="mt-0.5 text-[12.5px] leading-snug break-words text-fg/55 light:text-muted [overflow-wrap:anywhere]"
+          >
+            {line}
+          </p>
+        ))}
       </div>
-      <div className="flex shrink-0 items-center gap-3">
-        {size && <span className="text-[13px] text-fg/55 light:text-muted tabular-nums">{size}</span>}
-        <span
-          className={`rounded-lg px-2.5 py-1 text-[12.5px] font-semibold ${
-            isDirect ? 'bg-fg/[0.12] text-fg' : 'bg-fg/[0.05] text-fg/65'
-          }`}
-        >
-          {typeLabel(source)}
-        </span>
-        <Play className="h-4 w-4 fill-current text-fg/0 transition group-hover:text-fg/80" />
-      </div>
+      <Play className="mt-3 h-4 w-4 shrink-0 fill-current text-fg/0 transition group-hover:text-fg/80" />
     </button>
   );
 };

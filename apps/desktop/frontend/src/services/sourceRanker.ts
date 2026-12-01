@@ -20,10 +20,214 @@ const FLAG_LANGS: Array<[string, string]> = [
   ['🇲🇽', 'latino'], ['🇦🇷', 'latino'], ['🇨🇴', 'latino'], ['🇨🇱', 'latino'], ['🇵🇪', 'latino'], ['🇻🇪', 'latino'],
   ['🇪🇸', 'castellano'], ['🇬🇧', 'en'], ['🇺🇸', 'en'], ['🇵🇹', 'pt'], ['🇧🇷', 'pt'],
   ['🇫🇷', 'fr'], ['🇮🇹', 'it'], ['🇩🇪', 'de'], ['🇷🇺', 'ru'], ['🇯🇵', 'ja'], ['🇰🇷', 'ko'],
-  ['🌎', 'multi'], ['🌐', 'multi'], ['🌍', 'multi'],
 ];
+// Globe emojis are decoration in plugin names ("🌐 1080p"), never a language.
+
+const COUNTRY_FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+/** A bare flag list this long lists subtitle tracks too (no release carries that many dubs). */
+const MANY_FLAGS = 4;
+const MULTI_SUB_MARK_RE = /\b(multi[\s._-]?subs?|m[\s._-]?subs?)\b/i;
+
+function flagLang(flag: string): string {
+  for (const [f, code] of FLAG_LANGS) if (f === flag) return code;
+  return 'other';
+}
+
+/**
+ * Languages announced with flags, split by role:
+ * - "🔊 … 🇺🇸🇯🇵" lines (TorrentClaw and similar) are audio, "💬 … 🇪🇸 +26" lines are subtitles;
+ * - a bare list (Torrentio "🇬🇧 / 🇷🇺 / …") is audio only when short and not next to
+ *   "Multi Subs"; otherwise it names the subtitle tracks and never counts as audio.
+ */
+export function splitFlagLangs(text: string): { audio: string[]; subs: string[]; manySubs: boolean } {
+  const audio = new Set<string>();
+  const subs = new Set<string>();
+  let manySubs = false;
+  for (const line of text.split('\n')) {
+    const flags = line.match(COUNTRY_FLAG_RE) || [];
+    const more = /\+\s*\d+/.test(line);
+    if (line.includes('💬')) {
+      flags.forEach((f) => subs.add(flagLang(f)));
+      if (more || flags.length >= MANY_FLAGS) manySubs = true;
+    } else if (line.includes('🔊')) {
+      flags.forEach((f) => audio.add(flagLang(f)));
+    } else if (flags.length > 0) {
+      if (flags.length < MANY_FLAGS && !MULTI_SUB_MARK_RE.test(line)) flags.forEach((f) => audio.add(flagLang(f)));
+      else {
+        flags.forEach((f) => subs.add(flagLang(f)));
+        manySubs = true;
+      }
+    }
+  }
+  audio.delete('other');
+  return { audio: [...audio], subs: [...subs], manySubs };
+}
+
+/** Subtitle codes ('latino' | 'es' | 'en' | 'multi') from flag languages. */
+function subCodesFromFlags(flagLangs: string[], manySubs: boolean): string[] {
+  const out = new Set<string>();
+  for (const l of flagLangs) {
+    if (l === 'latino') out.add('latino');
+    else if (l === 'castellano') out.add('es');
+    else if (l === 'en') out.add('en');
+  }
+  if (manySubs || flagLangs.some((l) => l !== 'latino' && l !== 'castellano' && l !== 'en')) out.add('multi');
+  return [...out];
+}
 
 const SUBS_ES_RE = /\b(vose|v\.o\.s\.e|subtitulad[oa]s?|subs?[\s._-]*(esp|spa|español|espanol|latino|lat|es))\b/gi;
+// ---- Subtitle languages announced in a release name ----
+
+const SUB_WORDS = new Set([
+  'sub', 'subs', 'subt', 'subtitulo', 'subtítulo', 'subtitulos', 'subtítulos', 'subtitle', 'subtitles',
+  'subtitulado', 'subtitulada', 'subtitulados', 'subtituladas', 'subbed',
+]);
+const SUB_LANG_WORDS: Record<string, string> = {
+  lat: 'latino', latino: 'latino', latina: 'latino', latam: 'latino',
+  esp: 'es', spa: 'es', español: 'es', espanol: 'es', spanish: 'es', es: 'es', castellano: 'es',
+  eng: 'en', english: 'en', inglés: 'en', ingles: 'en',
+  multi: 'multi', varios: 'multi',
+};
+/** Words allowed between "Subs" and its languages: "Sub en español", "Subs Esp + Eng", "subs y latino". */
+const SUB_CONNECTORS = new Set(['en', 'y', 'and', 'in', 'con', 'e']);
+/** Single words that announce subtitles by themselves. */
+const SUB_STANDALONE: Record<string, string> = {
+  vose: 'es', esub: 'en', esubs: 'en', engsub: 'en', engsubs: 'en',
+  multisub: 'multi', multisubs: 'multi', msub: 'multi', msubs: 'multi',
+};
+const SUB_ORDER = ['latino', 'es', 'en', 'multi'];
+
+/**
+ * Subtitle languages a release name announces ('latino', 'es', 'en', 'multi', best first) and
+ * the text with those mentions blanked out, so "English Sub Latino" never counts as Latino audio.
+ */
+export function scanSubtitleMentions(raw: string): { langs: string[]; rest: string } {
+  const words: Array<{ w: string; start: number; end: number }> = [];
+  const re = /[a-z0-9áéíóúñü]+/gi;
+  for (let m = re.exec(raw); m; m = re.exec(raw)) words.push({ w: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length });
+  const found = new Set<string>();
+  const used = new Set<number>();
+  // "V.O.S.E" written with dots.
+  if (/\bv\.o\.s\.e\b/i.test(raw)) found.add('es');
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i].w;
+    if (SUB_STANDALONE[w]) {
+      found.add(SUB_STANDALONE[w]);
+      used.add(i);
+      continue;
+    }
+    // "MULTi-SUBS"
+    if (w === 'multi' && words[i + 1] && SUB_WORDS.has(words[i + 1].w)) {
+      found.add('multi');
+      used.add(i).add(i + 1);
+      i += 1;
+      continue;
+    }
+    if (!SUB_WORDS.has(w)) continue;
+    used.add(i);
+    const after: string[] = [];
+    let j = i + 1;
+    while (j < words.length) {
+      const t = words[j].w;
+      if (SUB_LANG_WORDS[t]) {
+        after.push(SUB_LANG_WORDS[t]);
+        used.add(j);
+      } else if (!SUB_CONNECTORS.has(t)) {
+        break;
+      }
+      j += 1;
+    }
+    let langs = after;
+    if (langs.length === 0) {
+      // "Eng Subs", "Lat Sub": the language right before the word.
+      const prev = words[i - 1];
+      if (prev && SUB_LANG_WORDS[prev.w]) {
+        langs = [SUB_LANG_WORDS[prev.w]];
+        used.add(i - 1);
+      } else if (w.startsWith('subtitulad')) {
+        langs = ['es'];
+      } else if (w === 'subbed') {
+        langs = ['en'];
+      }
+    }
+    // "español latino" is one language: Latin American Spanish.
+    if (langs.includes('latino')) langs = langs.filter((l) => l !== 'es');
+    langs.forEach((l) => found.add(l));
+  }
+  let rest = raw;
+  for (const i of [...used].sort((x, y) => y - x)) {
+    const { start, end } = words[i];
+    rest = rest.slice(0, start) + ' '.repeat(end - start) + rest.slice(end);
+  }
+  return { langs: SUB_ORDER.filter((l) => found.has(l)), rest };
+}
+
+/** Subtitle languages a release name announces, best first: 'latino', 'es', 'en', 'multi'. */
+export function detectSubtitleLangs(raw: string): string[] {
+  return scanSubtitleMentions(raw).langs;
+}
+
+const SUB_LANG_LABELS: Record<string, string> = { latino: 'Latino', es: 'Español', en: 'Inglés', multi: 'Varios idiomas' };
+
+/**
+ * Subtitle languages shown on one source row, best first: the ones its release name announces
+ * (inside the file) plus the external ones (OpenSubtitles/SubDL, usable with any source).
+ */
+export function rowSubtitleLangs(subLangs: string[] | undefined, external: string[] | null | undefined): string[] {
+  const all = new Set([...(subLangs || []), ...(external || [])]);
+  return SUB_ORDER.filter((l) => all.has(l));
+}
+
+/**
+ * The source exactly as its plugin sent it (name, title/description, file name), one line
+ * each, without repeated lines: the "Nombre original" view of the source picker.
+ */
+export function rawSourceText(s: Pick<StreamSource, 'name' | 'title' | 'filename'>): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of `${s.name || ''}\n${s.title || ''}\n${s.filename || ''}`.split('\n')) {
+    const t = line.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * The plugin's own text arranged to read well in the source picker:
+ * `main` = the file name (or the first real release line), shown big and never cut;
+ * `details` = every other line as sent, with short labels ("Torrentio", "1080p") joined by " · ".
+ */
+export function sourceDisplayText(s: Pick<StreamSource, 'name' | 'title' | 'filename'>): { main: string; details: string[] } {
+  const lines = rawSourceText(s).split('\n').filter(Boolean);
+  const file = (s.filename || '').trim();
+  const isRelease = (l: string) => l.length > 20 && /[a-z]/i.test(l.slice(0, 3));
+  const main = file || lines.find(isRelease) || lines[0] || '';
+  const details: string[] = [];
+  let shortRun: string[] = [];
+  const flush = () => {
+    if (shortRun.length) details.push(shortRun.join(' · '));
+    shortRun = [];
+  };
+  for (const l of lines) {
+    if (l === main) continue;
+    if (l.length <= 20) shortRun.push(l);
+    else {
+      flush();
+      details.push(l);
+    }
+  }
+  flush();
+  return { main, details };
+}
+
+/** "Latino · Inglés" for the subtitle chip of a source row; '' when the name says nothing. */
+export function subtitleLangsLabel(s: Pick<StreamSource, 'subLangs'>): string {
+  return (s.subLangs || []).map((l) => SUB_LANG_LABELS[l] || l).join(' · ');
+}
+
 const LATINO_RE = /\b(latino|latina|latam|lat|latinoamerican[oa]|espa[ñn]ol[\s._-]*latino|dual[\s._-]*lat(ino)?)\b/i;
 const CASTELLANO_RE = /\b(castellano|castilian|es[-_]es|espa[ñn]ol[\s._-]*(de[\s._-]*)?espa[ñn]a)\b/i;
 const SPANISH_RE = /\b(spanish|espa[ñn]ol|esp|spa)\b/i;
@@ -157,8 +361,15 @@ export function enrichSource(raw: Partial<StreamSource> & Pick<StreamSource, 'id
   const combined = `${name}\n${title}\n${filename}`;
   const text = combined.replace(/[[\]()]/g, ' ');
 
-  let hasSubsEs = false;
-  const audioText = text.replace(SUBS_ES_RE, () => {
+  // Subtitle mentions never count as audio languages ("Sub Latino" is not Latino audio).
+  const subScan = scanSubtitleMentions(text);
+  const flagRoles = splitFlagLangs(combined);
+  const subSet = new Set([...subScan.langs, ...subCodesFromFlags(flagRoles.subs, flagRoles.manySubs)]);
+  // "Varios idiomas" only when no wanted language is known.
+  if (subSet.has('latino') || subSet.has('es') || subSet.has('en')) subSet.delete('multi');
+  const subLangs = SUB_ORDER.filter((l) => subSet.has(l));
+  let hasSubsEs = subLangs.includes('latino') || subLangs.includes('es');
+  const audioText = subScan.rest.replace(SUBS_ES_RE, () => {
     hasSubsEs = true;
     return ' ';
   });
@@ -167,9 +378,7 @@ export function enrichSource(raw: Partial<StreamSource> & Pick<StreamSource, 'id
   const addLang = (l: string) => {
     if (!langs.includes(l)) langs.push(l);
   };
-  for (const [flag, code] of FLAG_LANGS) {
-    if (combined.includes(flag)) addLang(code);
-  }
+  flagRoles.audio.forEach(addLang);
   if (LATINO_RE.test(audioText)) addLang('latino');
   if (CASTELLANO_RE.test(audioText)) addLang('castellano');
   if (!langs.includes('latino') && !langs.includes('castellano') && SPANISH_RE.test(audioText)) addLang('es');
@@ -178,9 +387,10 @@ export function enrichSource(raw: Partial<StreamSource> & Pick<StreamSource, 'id
   if (/\b(french|fran[cç]ais|vff|truefrench)\b/i.test(audioText)) addLang('fr');
   if (/\b(italian|ita)\b/i.test(audioText)) addLang('it');
   if (/\b(german|deutsch|ger)\b/i.test(audioText)) addLang('de');
+  if (/\b(russian|rus)\b/i.test(audioText)) addLang('ru');
   if (/\b(japanese|jap|jpn|japon[eé]s)\b/i.test(audioText)) addLang('ja');
 
-  const isMulti = MULTI_RE.test(audioText) || langs.includes('multi');
+  const isMulti = MULTI_RE.test(audioText);
   if (isMulti && !langs.includes('en')) addLang('en');
   const cleanLangs = langs.filter((l) => l !== 'multi');
 
@@ -217,6 +427,7 @@ export function enrichSource(raw: Partial<StreamSource> & Pick<StreamSource, 'id
     isOriginal: cleanLangs.length === 0,
     isMulti,
     hasSubsEs,
+    subLangs,
     isCam: CAM_RE.test(text) || /(^|[\s.-])TS($|[\s.-])/.test(combined.replace(/\.ts$/i, '')),
     isHevc: /\b(x\.?265|h\.?265|hevc)\b/i.test(text),
     isTenBit: /\b10[\s._-]?bits?\b/i.test(text),
@@ -233,6 +444,34 @@ export function enrichSource(raw: Partial<StreamSource> & Pick<StreamSource, 'id
     score: 0,
   };
 }
+
+/** Anime title: TMDB/Kitsu anime section, anime type or an old `kitsu:` id. */
+export function isAnimeTitle(item: { isAnime?: boolean; type?: string; id?: string } | null | undefined): boolean {
+  return Boolean(item && (item.isAnime || item.type === 'anime' || item.id?.startsWith('kitsu:')));
+}
+
+/** Source prefs for one title: anime titles rank by `animeLangRank` instead of the audio list. */
+export function forTitle(prefs: SourcePrefs, item: Parameters<typeof isAnimeTitle>[0]): SourcePrefs {
+  return isAnimeTitle(item) ? { ...prefs, anime: true } : prefs;
+}
+
+/**
+ * Anime language order (owner rule): original audio with Latin-American or Spain Spanish
+ * subtitles, then original with English subtitles, then a Latino dub, then a Spain dub, then
+ * original audio with no subtitles announced, then anything else.
+ */
+export function animeLangRank(s: Pick<StreamSource, 'langs' | 'isOriginal' | 'subLangs'>): number {
+  const original = s.isOriginal || s.langs.includes('ja');
+  const subs = s.subLangs || [];
+  if (original && (subs.includes('latino') || subs.includes('es'))) return 0;
+  if (original && subs.includes('en')) return 1;
+  if (s.langs.includes('latino')) return 2;
+  if (s.langs.includes('castellano') || s.langs.includes('es')) return 3;
+  if (original) return 4;
+  return 5;
+}
+
+const ANIME_LANG_POINTS = [1000, 860, 720, 580, 440, 120];
 
 export function sourceHasLang(src: StreamSource, lang: string): boolean {
   if (lang === 'en') return src.langs.includes('en') || src.isOriginal;
@@ -304,9 +543,10 @@ export function rankSources(
     .map((s) => {
       let score = 0;
 
-      // 1. Viewer preferred audio languages
-      let matched = false;
-      for (let i = 0; i < prefs.langs.length; i++) {
+      // 1. Language: anime has its own order; everything else follows the viewer's audio list.
+      let matched = Boolean(prefs.anime);
+      if (prefs.anime) score += ANIME_LANG_POINTS[animeLangRank(s)];
+      for (let i = 0; i < prefs.langs.length && !matched; i++) {
         if (sourceHasLang(s, prefs.langs[i])) {
           score += 1000 - i * 140;
           matched = true;
@@ -444,12 +684,10 @@ export function qualityLabel(s: Pick<StreamSource, 'quality'>): string {
 }
 
 const LANG_ORDER = ['latino', 'castellano', 'es', 'en', 'pt', 'fr', 'it', 'de', 'ru', 'ja', 'ko'];
-const SPANISH_AUDIO = ['latino', 'castellano', 'es'];
 
 /** Audio language in plain Spanish: "Latino", "Latino + Inglés", "Subtitulado", "Idioma original". */
+/** Audio language in plain Spanish ("Latino", "Inglés + Japonés", "Idioma original"); subtitles go in the row chip. */
 export function plainLanguageLabel(s: Pick<StreamSource, 'langs' | 'hasSubsEs'>): string {
-  const hasSpanishAudio = s.langs.some((l) => SPANISH_AUDIO.includes(l));
-  if (!hasSpanishAudio && s.hasSubsEs) return 'Subtitulado';
   const labels = LANG_ORDER.filter((l) => s.langs.includes(l)).map((l) => LANG_LABELS[l]);
   if (labels.length === 0) return 'Idioma original';
   return labels.slice(0, 2).join(' + ');
@@ -462,7 +700,7 @@ export function typeLabel(s: Pick<StreamSource, 'url' | 'isJsPlugin'>): string {
 
 /** The one short secondary line of a picker row: plugin name plus HDR / Dolby Atmos. */
 export function sourceDetailLine(s: Pick<StreamSource, 'addonName' | 'isHdr' | 'isAtmos'>): string {
-  return [s.addonName || 'Plugin', s.isHdr ? 'HDR' : '', s.isAtmos ? 'Dolby Atmos' : ''].filter(Boolean).join(' · ');
+  return [s.addonName || 'Fuente', s.isHdr ? 'HDR' : '', s.isAtmos ? 'Dolby Atmos' : ''].filter(Boolean).join(' · ');
 }
 
 export type PickerOption = { value: string; label: string; count: number };
@@ -520,6 +758,7 @@ export function isDirectSource(s: Pick<StreamSource, 'url' | 'isJsPlugin'>): boo
  * then generic Spanish, Spanish subtitles, original audio and anything else.
  */
 export function langTier(s: StreamSource, prefs: SourcePrefs): number {
+  if (prefs.anime) return animeLangRank(s);
   for (let i = 0; i < prefs.langs.length; i++) {
     if (sourceHasLang(s, prefs.langs[i])) return i;
   }
@@ -603,6 +842,19 @@ export function torrentRaceAlternatives(chosen: StreamSource, ranked: StreamSour
     .filter((s) => s.infoHash.toLowerCase() !== chosenHash)
     .filter((s) => !s.isCam || chosen.isCam)
     .filter((s) => s.seeders > 0)
-    .filter((s) => chosen.langs.length === 0 || s.langs.some((l) => chosen.langs.includes(l)) || (chosen.isOriginal && s.isOriginal))
+    .filter((s) => sameRaceLanguage(chosen, s))
     .slice(0, maxAlts);
+}
+
+/**
+ * A race alternative must sound and read like the chosen source: same audio (original stays
+ * original, never a dub) and, when the chosen one carries subtitles, at least one of them.
+ * Otherwise a faster torrent without the promised subtitles could win the race.
+ */
+function sameRaceLanguage(chosen: StreamSource, alt: StreamSource): boolean {
+  const audioOk = chosen.langs.length === 0 ? alt.langs.length === 0 : alt.langs.some((l) => chosen.langs.includes(l));
+  if (!audioOk) return false;
+  const wanted = (chosen.subLangs || []).filter((l) => l !== 'multi');
+  if (wanted.length === 0) return true;
+  return (alt.subLangs || []).some((l) => wanted.includes(l));
 }

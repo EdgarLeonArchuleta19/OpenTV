@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use serde_json::{json, Map, Value};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
+use crate::live_sources;
 use crate::m3u;
 use crate::mpv;
 use crate::plugin_fetch;
@@ -241,19 +242,29 @@ async fn handle_compat_stream(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(0);
     let mode = q.get("mode").map(|s| s.as_str()).unwrap_or("copy");
-    state.transcode.serve_compat(token, start, audio, mode).await
+    // Bitmap subtitle track to burn into the video (`0:s:{burn}`), if any.
+    let burn = q.get("burn").and_then(|s| s.parse::<usize>().ok()).filter(|v| *v < 64);
+    state.transcode.serve_compat(token, start, audio, mode, burn).await
 }
 
 async fn handle_compat_sub(
     State(state): State<ServiceState>,
     Path((token, sub_vtt)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let idx = sub_vtt
         .strip_suffix(".vtt")
         .unwrap_or(&sub_vtt)
         .parse::<usize>()
         .unwrap_or(0);
-    state.transcode.serve_subtitle(&token, idx).await
+    // Optional time window (`start` + `dur`, seconds): torrents cannot be read end to end
+    // in time, so the player asks for the cues around the playback position instead.
+    let num = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+    let window = match (num("start"), num("dur")) {
+        (Some(start), Some(dur)) if start >= 0.0 && dur > 0.0 => Some((start, dur)),
+        _ => None,
+    };
+    state.transcode.serve_subtitle(&token, idx, window).await
 }
 
 async fn handle_image(
@@ -472,6 +483,9 @@ pub async fn dispatch(state: &ServiceState, method: &str, params: &Value) -> Val
             }
         }
 
+        // Not wrapped in ok(): live_sources sets returnValue itself and must keep `false` on errors.
+        "liveSources" => live_sources::live_sources(&state.dns, params).await,
+
         "epg" => {
             let url = params["url"].as_str().unwrap_or("");
             let ids: Vec<String> = params["ids"]
@@ -670,6 +684,7 @@ pub async fn dispatch(state: &ServiceState, method: &str, params: &Value) -> Val
         },
         "torrentProbe" => ok(state.torrents.probe(params).await),
         "torrentStats" => ok(state.torrents.stats().await),
+        "torrentWarm" => ok(state.torrents.warm().await),
         "torrentStop" => {
             state.torrents.stop().await;
             ok(json!({}))

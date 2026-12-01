@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.techpoint.opentv.core.model.Episode
+import com.techpoint.opentv.ui.components.EpisodeThumb
 import com.techpoint.opentv.ui.components.OpenTvImage
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 
@@ -123,10 +124,10 @@ fun EndOfEpisodeOverlay(
                 .align(Alignment.BottomStart)
                 .padding(horizontal = if (ui.isTv) 56.dp else 24.dp, vertical = if (ui.isTv) 48.dp else 28.dp),
         ) {
-            if (next != null && next.thumbnail.isNotBlank() && ui.isTv) {
-                OpenTvImage(
+            if (next != null && ui.isTv) {
+                EpisodeThumb(
                     url = next.thumbnail,
-                    contentDescription = null,
+                    label = "T${next.season} · E${next.number}",
                     targetWidthPx = 480,
                     modifier = Modifier
                         .width(300.dp)

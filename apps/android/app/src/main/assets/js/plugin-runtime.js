@@ -694,7 +694,7 @@
   }
 
   /* --------------------------------------------------------- messages */
-  var CALLABLE = ['home', 'search', 'episodes', 'resolve', 'details'];
+  var CALLABLE = ['home', 'search', 'episodes', 'resolve', 'details', 'live'];
   /* Door entry points (`proto_<door>_<call>`), called by the app on behalf of
      another plugin's kino.plugins.call(). */
   var DOOR_FN = /^proto_[A-Za-z0-9]{1,32}_[A-Za-z0-9]{1,32}$/;

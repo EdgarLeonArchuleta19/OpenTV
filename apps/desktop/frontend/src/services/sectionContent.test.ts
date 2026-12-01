@@ -88,7 +88,9 @@ describe('localDayKey', () => {
 
 describe('sectionRowSpecs', () => {
   it('keeps the row titles/count of every section and maps each to a TMDB list + fallback catalog', () => {
-    expect(sectionRowSpecs('home').map((r) => r.lists[0])).toEqual([
+    const home = sectionRowSpecs('home', '2026-11-30');
+    expect(home).toHaveLength(9);
+    expect(home.slice(0, 7).map((r) => r.lists[0])).toEqual([
       'cat:movie:trending',
       'cat:tv:trending',
       'cat:movie:popular',
@@ -97,7 +99,13 @@ describe('sectionRowSpecs', () => {
       'cat:movie:genre:878',
       'cat:movie:genre:35',
     ]);
-    expect(sectionRowSpecs('series').map((r) => [r.title, r.lists[0]])).toEqual([
+    // Rotating tail stays stable within a 3-day window and changes in the next 3-day window.
+    expect(sectionRowSpecs('home', '2026-11-30').map((r) => r.id)).toEqual(home.map((r) => r.id));
+    expect(sectionRowSpecs('home', '2026-12-03').slice(7).map((r) => r.id)).not.toEqual(home.slice(7).map((r) => r.id));
+
+    const series = sectionRowSpecs('series', '2026-11-30');
+    expect(series).toHaveLength(8);
+    expect(series.slice(0, 6).map((r) => [r.title, r.lists[0]])).toEqual([
       ['Tendencias de la semana', 'cat:tv:trending'],
       ['Popular · Series', 'cat:tv:popular'],
       ['Drama', 'cat:tv:genre:18'],
@@ -105,20 +113,22 @@ describe('sectionRowSpecs', () => {
       ['Ciencia ficción y fantasía', 'cat:tv:genre:10765'],
       ['Comedia', 'cat:tv:genre:35'],
     ]);
-    expect(sectionRowSpecs('movies')).toHaveLength(7);
+    expect(sectionRowSpecs('movies', '2026-11-30')).toHaveLength(9);
     expect(sectionRowSpecs('kids').map((r) => r.lists[0])).toEqual([
       'kids-movies-popular',
       'kids-tv-popular',
       'kids-movies-animated',
       'kids-tv-top',
     ]);
-    expect(sectionRowSpecs('anime').map((r) => r.lists)).toEqual([
+    const anime = sectionRowSpecs('anime', '2026-11-30');
+    expect(anime).toHaveLength(7);
+    expect(anime.slice(0, 4).map((r) => r.lists)).toEqual([
       ['anime:season', 'anime-season'],
       ['anime:airing'],
       ['anime:popular'],
       ['anime:top'],
-      ['anime:movies'],
     ]);
+    expect(anime[6].lists).toEqual(['anime:movies']);
     expect(sectionRowSpecs('live')).toEqual([]);
     for (const section of ['home', 'movies', 'series', 'kids', 'anime'] as const) {
       for (const row of sectionRowSpecs(section)) {

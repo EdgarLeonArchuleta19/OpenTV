@@ -502,7 +502,7 @@ private fun OpenTvRootScreen(
         useProgress: Boolean = true,
     ) {
         if (!app.store.hasSourcePlugins()) {
-            showToast("Agrega un plugin de fuentes en Ajustes → Plugins para reproducir")
+            showToast("Agrega una fuente en Ajustes → Fuentes para reproducir")
             if (currentRoute !is AppRoute.Detail) push(AppRoute.Detail(item))
             return
         }
@@ -536,6 +536,7 @@ private fun OpenTvRootScreen(
                     title = entry.title,
                     poster = entry.poster,
                     backdrop = entry.backdrop,
+                    isAnime = entry.type == "anime",
                 ),
             ),
         )
@@ -594,6 +595,7 @@ private fun OpenTvRootScreen(
                                 liveRepo = app.liveRepo,
                                 player = app.player,
                                 playlists = persisted.m3uPlaylists,
+                                plugins = persisted.plugins,
                                 favoriteUrls = bucket.favoriteChannelUrls,
                                 recentChannels = bucket.recentChannels,
                                 onToggleFavorite = { url ->
@@ -613,6 +615,7 @@ private fun OpenTvRootScreen(
                                     catalogs = app.catalogs,
                                     plugins = persisted.plugins,
                                     continueWatching = bucket.watchProgress,
+                                    myList = bucket.myList,
                                     isInMyList = { id -> bucket.myList.any { it.id == id } },
                                     onScrolledChanged = { homeScrolled = it },
                                     // Hero "Reproducir" never resumed: it keeps starting the title.
@@ -637,6 +640,7 @@ private fun OpenTvRootScreen(
                                 catalogs = app.catalogs,
                                 plugins = persisted.plugins,
                                 continueWatching = bucket.watchProgress,
+                                myList = bucket.myList,
                                 isInMyList = { id -> bucket.myList.any { it.id == id } },
                                 onScrolledChanged = { homeScrolled = it },
                                 onPlayItem = { openPlayer(it, needsDetail = true, useProgress = false) },
@@ -798,6 +802,15 @@ private fun OpenTvRootScreen(
                     onSubtitleSize = { sz ->
                         app.store.updatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(sizeSp = sz)) }
                     },
+                    onSubtitlePreset = { preset ->
+                        app.store.updatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(preset = preset)) }
+                    },
+                    onSubtitleDelay = { ms ->
+                        app.store.updatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(delayMs = ms)) }
+                    },
+                    onToggleNightMode = {
+                        app.store.updatePlayback { p -> p.copy(nightMode = !p.nightMode) }
+                    },
                     onPreloadEpisode = { targetEp ->
                         if (preloadingEpId != targetEp.id) {
                             preloadingEpId = targetEp.id
@@ -807,7 +820,7 @@ private fun OpenTvRootScreen(
                                         app.jsPlugins.fetchStreamsForTitle(route.item, targetEp.season, targetEp.number, persisted.plugins)
                                 }.orEmpty()
                                 val ranked = SourceRanker.rank(
-                                    raw, persisted.sourcePrefs, app.mediaCaps, isEpisode = true, isLowMemory = ui.isLowSpec,
+                                    raw, SourceRanker.forTitle(persisted.sourcePrefs, route.item), app.mediaCaps, isEpisode = true, isLowMemory = ui.isLowSpec,
                                     runtimeMin = SourceRanker.runtimeMinutesOf(route.item, targetEp),
                                 )
                                 if (ranked.isNotEmpty()) {
@@ -866,6 +879,7 @@ private fun OpenTvRootScreen(
                     onRemovePlugin = { app.store.removePlugin(it) },
                     onSetAllowLan = { url, allow -> app.store.setPluginAllowLan(url, allow) },
                     onAddM3u = { app.store.addM3uPlaylist(it) },
+                    onSetM3uEnabled = { u, enabled -> app.store.setM3uEnabled(u, enabled) },
                     onRemoveM3u = { app.store.removeM3uPlaylist(it) },
                     onUpdateSourcePrefs = { app.store.updateSourcePrefs(it) },
                     onShowToast = ::showToast,
@@ -915,6 +929,7 @@ private fun OpenTvRootScreen(
                     onRemovePlugin = { app.store.removePlugin(it) },
                     onSetAllowLan = { u, a -> app.store.setPluginAllowLan(u, a) },
                     onAddM3u = { app.store.addM3uPlaylist(it) },
+                    onSetM3uEnabled = { u, enabled -> app.store.setM3uEnabled(u, enabled) },
                     onRemoveM3u = { app.store.removeM3uPlaylist(it) },
                     onUpdateSourcePrefs = { app.store.updateSourcePrefs(it) },
                     onSetPluginDisabled = { u, d -> app.store.setPluginDisabled(u, d) },

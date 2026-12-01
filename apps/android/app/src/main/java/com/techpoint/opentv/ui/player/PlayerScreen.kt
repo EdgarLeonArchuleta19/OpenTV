@@ -115,6 +115,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.techpoint.opentv.core.model.Episode
+import androidx.compose.ui.text.font.FontStyle
+import com.techpoint.opentv.core.model.hasOverview
+import com.techpoint.opentv.core.model.displayOverview
+import com.techpoint.opentv.core.model.displayTitle
 import com.techpoint.opentv.core.model.ExternalSubtitle
 import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.MediaItem
@@ -167,6 +171,9 @@ fun VodPlayerScreen(
     onPlayEpisode: (Episode) -> Unit,
     onPreloadEpisode: (Episode) -> Unit = {},
     onSubtitleSize: (Float) -> Unit = {},
+    onSubtitlePreset: (String) -> Unit = {},
+    onSubtitleDelay: (Long) -> Unit = {},
+    onToggleNightMode: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val ui = LocalOpenTvUi.current
@@ -207,11 +214,33 @@ fun VodPlayerScreen(
     }.collectAsState(initial = null)
     val preloadNextFlag by remember(player, effectiveNext) {
         player.state.map { s ->
-            effectiveNext != null && s.durationMs > 120_000L && (s.durationMs - s.positionMs) in 1_000L..35_000L
+            effectiveNext != null && s.durationMs > 180_000L && (s.durationMs - s.positionMs) in 1_000L..120_000L
         }.distinctUntilChanged()
     }.collectAsState(initial = false)
 
+    LaunchedEffect(playbackPrefs.nightMode) {
+        player.setNightMode(playbackPrefs.nightMode)
+    }
+    LaunchedEffect(playbackPrefs.subtitleStyle.delayMs) {
+        player.setSubtitleDelayMs(playbackPrefs.subtitleStyle.delayMs)
+    }
+
     var controlsVisible by remember { mutableStateOf(true) }
+    // "+15 s" / "-10 s" feedback; quick repeated presses add up.
+    var seekBubble by remember { mutableStateOf<SeekBubble?>(null) }
+    fun seekWithBubble(deltaMs: Long) {
+        player.seekBy(deltaMs)
+        val dir = if (deltaMs >= 0) 1 else -1
+        val sec = (kotlin.math.abs(deltaMs) / 1000L).toInt()
+        val cur = seekBubble
+        seekBubble = SeekBubble(dir, if (cur != null && cur.dir == dir) cur.totalSec + sec else sec, (cur?.id ?: 0) + 1)
+    }
+    LaunchedEffect(seekBubble?.id) {
+        if (seekBubble != null) {
+            delay(750L)
+            seekBubble = null
+        }
+    }
     var controlsLocked by remember { mutableStateOf(false) }
     var lastInteractionAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showTracksSheet by remember { mutableStateOf(false) }
@@ -342,6 +371,8 @@ fun VodPlayerScreen(
     // DisposableEffect(Unit) outlives auto-next route swaps: always read the latest item/episode.
     val currentItem by rememberUpdatedState(item)
     val currentEpisode by rememberUpdatedState(episode)
+    // Saved with each progress entry so "Seguir viendo" can offer the next episode.
+    val currentNext by rememberUpdatedState(effectiveNext)
 
     fun touchControls() {
         controlsVisible = true
@@ -426,6 +457,9 @@ fun VodPlayerScreen(
                         episodeTitle = currentEpisode?.title.orEmpty(),
                         positionMs = s.positionMs,
                         durationMs = s.durationMs,
+                        nextSeason = currentNext?.season ?: 0,
+                        nextEpisode = currentNext?.number ?: 0,
+                        nextEpisodeTitle = currentNext?.title.orEmpty(),
                     ),
                 )
             }
@@ -526,6 +560,9 @@ fun VodPlayerScreen(
                         episodeTitle = currentEpisode?.title.orEmpty(),
                         positionMs = s.positionMs,
                         durationMs = s.durationMs,
+                        nextSeason = currentNext?.season ?: 0,
+                        nextEpisode = currentNext?.number ?: 0,
+                        nextEpisodeTitle = currentNext?.title.orEmpty(),
                     ),
                 )
             }
@@ -595,12 +632,12 @@ fun VodPlayerScreen(
                     }
                     Key.DirectionRight, Key.MediaFastForward -> {
                         touchControls()
-                        player.seekBy(15_000L)
+                        seekWithBubble(15_000L)
                         true
                     }
                     Key.DirectionLeft, Key.MediaRewind -> {
                         touchControls()
-                        player.seekBy(-15_000L)
+                        seekWithBubble(-15_000L)
                         true
                     }
                     Key.DirectionDown -> {
@@ -629,8 +666,8 @@ fun VodPlayerScreen(
                     onDoubleTap = { offset ->
                         if (controlsLocked) return@detectTapGestures
                         touchControls()
-                        if (offset.x < size.width * 0.4f) player.seekBy(-10_000L)
-                        else if (offset.x > size.width * 0.6f) player.seekBy(10_000L)
+                        if (offset.x < size.width * 0.4f) seekWithBubble(-10_000L)
+                        else if (offset.x > size.width * 0.6f) seekWithBubble(10_000L)
                         else player.togglePlayPause()
                     },
                 )
@@ -700,17 +737,24 @@ fun VodPlayerScreen(
                     .fillMaxSize()
                     .padding(horizontal = 32.dp, vertical = if (controlsVisible) 118.dp else 36.dp),
             ) {
+                SubtitleText(text = state.subtitleCues.joinToString("\n"), style = style)
+            }
+        }
+
+        seekBubble?.let { b ->
+            Box(
+                contentAlignment = if (b.dir > 0) Alignment.CenterEnd else Alignment.CenterStart,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 72.dp),
+            ) {
                 Text(
-                    text = state.subtitleCues.joinToString("\n"),
-                    color = Color(style.textColorHex),
-                    fontSize = style.sizeSp.sp,
-                    lineHeight = (style.sizeSp * 1.3f).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
+                    text = if (b.dir > 0) "+${b.totalSec} s  »" else "«  −${b.totalSec} s",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = style.bgAlpha))
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x8C000000))
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                 )
             }
         }
@@ -1009,7 +1053,7 @@ fun VodPlayerScreen(
                                 icon = Icons.Rounded.Replay10,
                                 contentDescription = "-10s",
                                 size = 40.dp,
-                                onClick = { touchControls(); player.seekBy(-10_000L) },
+                                onClick = { touchControls(); seekWithBubble(-10_000L) },
                             )
                             OpenTvRoundIconButton(
                                 icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -1022,7 +1066,7 @@ fun VodPlayerScreen(
                                 icon = Icons.Rounded.Forward10,
                                 contentDescription = "+10s",
                                 size = 40.dp,
-                                onClick = { touchControls(); player.seekBy(10_000L) },
+                                onClick = { touchControls(); seekWithBubble(10_000L) },
                             )
                         }
 
@@ -1155,15 +1199,19 @@ fun VodPlayerScreen(
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = "${ep.number}. ${ep.title}",
+                                            text = "${ep.number}. ${ep.displayTitle}",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = if (isCur) ui.accent.color else Color.White,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (ep.overview.isNotBlank()) {
-                                            Text(ep.overview, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        }
+                                        Text(
+                                            ep.displayOverview,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontStyle = if (ep.hasOverview) FontStyle.Normal else FontStyle.Italic,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                     if (isCur) {
                                         Spacer(Modifier.width(8.dp))
@@ -1185,6 +1233,10 @@ fun VodPlayerScreen(
                 externalSubs = externalSubs,
                 activeExternalId = activeExternalSubId,
                 subtitleSizeSp = playbackPrefs.subtitleStyle.sizeSp,
+                subtitlePreset = SubtitleLook.presetOf(playbackPrefs.subtitleStyle),
+                subtitleDelayMs = playbackPrefs.subtitleStyle.delayMs,
+                canSyncSubtitles = activeExternalSubId != null && player.hasSyncableExternalSubtitles(),
+                nightMode = playbackPrefs.nightMode,
                 speed = state.speed,
                 searchingMoreSubs = searchingMoreSubs,
                 canPickLocalFile = !ui.isTv,
@@ -1200,6 +1252,20 @@ fun VodPlayerScreen(
                 onSearchMore = { searchMoreSubtitles() },
                 onPickLocalFile = { runCatching { localSubLauncher.launch(arrayOf("*/*")) } },
                 onSubtitleSize = onSubtitleSize,
+                onSubtitlePreset = onSubtitlePreset,
+                onSubtitleDelay = { ms ->
+                    val clamped = ms.coerceIn(-60_000L, 60_000L)
+                    onSubtitleDelay(clamped)
+                    player.setSubtitleDelayMs(clamped)
+                },
+                onSyncSubtitleNow = {
+                    val synced = player.syncSubtitleNow()
+                    if (synced != null) {
+                        onSubtitleDelay(synced)
+                        showTracksSheet = false
+                    }
+                },
+                onToggleNightMode = onToggleNightMode,
                 onSpeed = { player.setPlaybackSpeed(it) },
                 onDismiss = { showTracksSheet = false },
             )
@@ -1264,6 +1330,10 @@ private suspend fun searchPlayerSources(
     onStatus("Preparando el video…")
     val stremioJob = launch {
         stremioList = runCatching { stremio.fetchStreams(item, episode, plugins) }.getOrDefault(emptyList())
+        // Auto-play skips Detail: start the torrent engine (DHT) here while the pick grace runs.
+        if (stremioList.any { it.infoHash.isNotBlank() }) {
+            launch(Dispatchers.IO) { runCatching { RustServiceBridge.callRpc("torrentWarm") } }
+        }
     }
     val jsJob = launch {
         withTimeoutOrNull(70_000L) {
@@ -1280,7 +1350,7 @@ private suspend fun searchPlayerSources(
         val all = stremioList.orEmpty() + synchronized(jsList) { jsList.toList() }
         return withContext(Dispatchers.Default) {
             SourceRanker.rank(
-                all, sourcePrefs, mediaCaps, isEpisode = episode != null, isLowMemory = isLowMemory,
+                all, SourceRanker.forTitle(sourcePrefs, item), mediaCaps, isEpisode = episode != null, isLowMemory = isLowMemory,
                 runtimeMin = SourceRanker.runtimeMinutesOf(item, episode),
             )
         }
@@ -1303,7 +1373,7 @@ private suspend fun searchPlayerSources(
         val ready = SourceRanker.autoPickReady(
             ranked = ranked,
             allDone = allDone,
-            prefs = sourcePrefs,
+            prefs = SourceRanker.forTitle(sourcePrefs, item),
             msSinceFirstResult = if (firstResultAt > 0L && stremioDone) now - firstResultAt else 0L,
             msTotal = now - startedAt,
             isLowMemory = isLowMemory,
@@ -1416,3 +1486,6 @@ private fun PlayerLoadingScreen(
 fun PlayerPreparingScreen(item: MediaItem) {
     PlayerLoadingScreen(item = item, episode = null, status = "Preparando el video…")
 }
+
+/** Seek feedback bubble: direction, accumulated seconds and an id that restarts its timer. */
+private data class SeekBubble(val dir: Int, val totalSec: Int, val id: Int)

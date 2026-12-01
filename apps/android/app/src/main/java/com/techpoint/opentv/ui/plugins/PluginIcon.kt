@@ -321,7 +321,7 @@ fun PluginIcon(
         }
 
         // 14. Cine y Series 24/7 / Catálogos (amber-crimson film badge)
-        category == "cine" || category == "catalogos" || "movies_iptv" in key || hasCatalog -> GradientBadge(
+        category == "cine" || category == "catalogos" || hasCatalog -> GradientBadge(
             colors = listOf(Color(0xFFD97706), Color(0xFFB91C1C)),
             modifier = baseMod,
         ) {
@@ -349,8 +349,8 @@ fun PluginIcon(
             Icon(Icons.Rounded.Public, null, tint = Color.White, modifier = Modifier.size(iconSize))
         }
 
-        // 17. Generic M3U / TV gratis
-        kind == "m3u" || category == "gratis" -> GradientBadge(
+        // 17. Generic M3U / pasted live page / TV gratis
+        kind == "m3u" || kind == "live-web" || category == "gratis" -> GradientBadge(
             colors = listOf(Color(0xFF0284C7), Color(0xFF4F46E5)),
             modifier = baseMod,
         ) {

@@ -18,6 +18,7 @@ import { mapTmdbDetail, mapTmdbEpisodes, type TmdbDetailAnswer } from './tmdbDet
 import { isLatamSpanish, orderSubtitles } from './subtitles';
 import { settleInOrder } from './progressive';
 import { orderSearchResults } from './searchRank';
+import { sanitizeEpisode } from './episodeDisplay';
 
 interface CacheEntry {
   data: Record<string, unknown>;
@@ -144,6 +145,44 @@ export type PluginInspectResult =
   | { kind: 'plugin'; plugin: InstalledPlugin }
   | { kind: 'collection'; name: string; addons: Array<{ name: string; url: string; description: string; logo?: string }> };
 
+/**
+ * A plain site URL becomes a `live-web` source: the core fetches the page and
+ * turns any HLS manifest found there (or in one of its embeds) into channels.
+ * Manifest URLs and direct media keep their existing plugin paths.
+ */
+export function liveWebPluginFromUrl(input: string): InstalledPlugin | null {
+  const clean = input.trim();
+  if (!/^https?:\/\//i.test(clean)) return null;
+  if (/\/(?:manifest|kino-plugin)\.json(\?|$)/i.test(clean)) return null;
+  if (/\.(?:m3u8?|mp4|mkv|webm|avi|mov|m4v|ts)(?:\?|#|$)/i.test(clean)) return null;
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.replace(/^www\./i, '');
+    return {
+      id: `liveweb_${host.replace(/[^a-z0-9]/gi, '').toLowerCase()}_${u.pathname.replace(/[^a-z0-9]/gi, '').slice(0, 24)}`,
+      name: host,
+      url: clean,
+      baseUrl: clean,
+      kind: 'live-web',
+      description: 'Página en vivo · transmisiones detectadas automáticamente',
+      logo: '',
+      version: '',
+      builtin: false,
+      disabled: false,
+      allowLan: false,
+      hasCatalog: false,
+      hasStream: false,
+      hasSubtitles: false,
+      hasMeta: false,
+      hasLive: true,
+      types: ['tv'],
+      catalogs: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchStremioAddonCollection(
   baseUrl: string,
   addonCatalogs: Array<Record<string, unknown>>,
@@ -199,6 +238,8 @@ export async function inspectPlugin(rawInput: string): Promise<PluginInspectResu
       throw new Error('No se encontró un kino-plugin.json válido');
     }
     const caps = Array.isArray(manifest.capabilities) ? (manifest.capabilities as string[]) : [];
+    const hasLive = caps.includes('live');
+    const hasCatalog = caps.includes('home') || caps.includes('search');
     return {
       kind: 'plugin',
       plugin: {
@@ -213,11 +254,13 @@ export async function inspectPlugin(rawInput: string): Promise<PluginInspectResu
         builtin: false,
         disabled: false,
         allowLan: false,
-        hasCatalog: caps.includes('home') || caps.includes('search'),
-        hasStream: true,
+        hasCatalog,
+        // A live-only adapter is not queried for movie/episode sources.
+        hasStream: !hasLive || hasCatalog || caps.includes('resolve') || caps.includes('sources'),
         hasSubtitles: false,
         hasMeta: caps.includes('episodes'),
-        types: ['movie', 'series'],
+        hasLive,
+        types: hasLive && !hasCatalog ? ['tv'] : hasLive ? ['movie', 'series', 'tv'] : ['movie', 'series'],
         catalogs: [],
         rawRepoBase: kinoBase,
       },
@@ -226,7 +269,11 @@ export async function inspectPlugin(rawInput: string): Promise<PluginInspectResu
 
   const url = normalizeManifestUrl(input);
   const manifest = await getJson(url, 0);
-  if (!manifest) throw new Error('No se pudo leer el manifiesto del plugin');
+  if (!manifest) {
+    const liveWeb = liveWebPluginFromUrl(input);
+    if (liveWeb) return { kind: 'plugin', plugin: liveWeb };
+    throw new Error('No se pudo leer el manifiesto de la fuente');
+  }
 
   const id = String(manifest.id || stremioBaseFromUrl(url));
   const name = String(manifest.name || id);
@@ -330,28 +377,9 @@ export async function loadCatalogSection(
 ): Promise<CatalogRow[]> {
   // Every built-in row: TMDB lists through the core first, Cinemeta/Kitsu catalog (`url`) as
   // the hidden fallback (no TMDB key, offline, empty answer).
+  // Plugins never add rows: the app's sections are fixed (TMDB + hidden Cinemeta/Kitsu fallback).
+  void plugins;
   const specs: SectionRowSpec[] = sectionRowSpecs(section);
-
-  // Include user-installed catalog plugins (respecting Anime-only rule)
-  for (const p of plugins) {
-    if (p.disabled || p.kind !== 'stremio' || p.builtin || !p.baseUrl) continue;
-    for (const cat of p.catalogs) {
-      if (cat.searchRequired) continue;
-      const match =
-        (section === 'anime' && cat.type === 'anime') ||
-        (section === 'movies' && cat.type === 'movie') ||
-        (section === 'series' && cat.type === 'series') ||
-        (section === 'home' && (cat.type === 'movie' || cat.type === 'series'));
-      if (match && specs.length < 13) {
-        specs.push({
-          id: `ext_${p.id}_${cat.type}_${cat.id}`,
-          title: `${cat.name} · ${p.name}`,
-          url: `${p.baseUrl}/catalog/${cat.type}/${cat.id}.json`,
-          lists: [],
-        });
-      }
-    }
-  }
 
   return settleInOrder(
     specs.map(async (s, index): Promise<CatalogRow | null> => {
@@ -536,22 +564,64 @@ export async function loadTitleDetail(item: MediaItem, preferredSeason?: number)
   return loadFallbackTitleDetail(item);
 }
 
+async function loadFallbackRelated(
+  item: MediaItem,
+  reqType: 'movie' | 'series' | 'anime',
+  metaImdbId?: string,
+): Promise<MediaItem[]> {
+  const isAnime = Boolean(item.isAnime || item.type === 'anime' || reqType === 'anime');
+  const normTitle = item.title.trim().toLowerCase();
+  const keep = (x: MediaItem | null): x is MediaItem =>
+    x !== null && x.id !== item.id && (!normTitle || x.title.trim().toLowerCase() !== normTitle);
+
+  if (isAnime) {
+    // Kitsu items often expose an IMDb id: borrow TMDB's related list when available.
+    if (metaImdbId && /^tt\d{5,}$/.test(metaImdbId) && Date.now() >= coreUnavailableUntil) {
+      const mapped = mapTmdbDetail(item, await fetchTmdbDetail(metaImdbId));
+      if (mapped && mapped.related.length > 0) return mapped.related.filter(keep).slice(0, 16);
+    }
+    const coreAnime = await fetchCoreList('anime:popular');
+    const fromCore = coreAnime.filter(keep).slice(0, 16);
+    if (fromCore.length > 0) return fromCore;
+
+    const primaryGenre = item.genres.find((g) => !/^(animation|animaci[oó]n|anime)$/i.test(g));
+    const url = primaryGenre
+      ? `https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-popular/genre=${encodeURIComponent(primaryGenre)}.json`
+      : 'https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-popular.json';
+    const rel = await getJson(url);
+    const rMetas = Array.isArray(rel?.metas) ? (rel.metas as Array<Record<string, unknown>>) : [];
+    return rMetas.map((m) => parseMetaSummary(m, true)).filter(keep).slice(0, 16);
+  }
+
+  const primaryGenre = item.genres.find((g) => g.toLowerCase() !== 'animation');
+  if (!primaryGenre) return [];
+  const rel = await getJson(
+    `https://v3-cinemeta.strem.io/catalog/${reqType}/top/genre=${encodeURIComponent(primaryGenre)}.json`,
+  );
+  const rMetas = Array.isArray(rel?.metas) ? (rel.metas as Array<Record<string, unknown>>) : [];
+  return rMetas.map((m) => parseMetaSummary(m, false)).filter(keep).slice(0, 16);
+}
+
 async function loadTmdbTitleDetail(item: MediaItem, imdb: string, preferredSeason?: number): Promise<TitleDetail | null> {
   if (Date.now() < coreUnavailableUntil) return null;
   const mapped = mapTmdbDetail(item, await fetchTmdbDetail(imdb));
   if (!mapped) return null;
-  if (!mapped.isTv) return { item: mapped.item, episodes: [], seasons: [], related: mapped.related };
+  const related =
+    mapped.related.length > 0
+      ? mapped.related
+      : await loadFallbackRelated(mapped.item, mapped.item.isAnime ? 'anime' : mapped.isTv ? 'series' : 'movie');
+  if (!mapped.isTv) return { item: mapped.item, episodes: [], seasons: [], related };
 
   const seasons = mapped.seasons;
   const first = preferredSeason && seasons.includes(preferredSeason) ? preferredSeason : seasons[0];
   const episodes =
     mapped.tmdbId && first !== undefined ? await fetchTmdbSeason(mapped.tmdbId, imdb, first, mapped.item.backdrop) : [];
   if (episodes.length > 0) {
-    return { item: mapped.item, episodes, seasons, related: mapped.related, tmdbTvId: mapped.tmdbId };
+    return { item: mapped.item, episodes, seasons, related, tmdbTvId: mapped.tmdbId };
   }
   // TMDB text but no episode list: keep the Spanish detail, take the episodes from Cinemeta.
   const fallback = await loadFallbackTitleDetail(mapped.item);
-  return { ...fallback, item: mapped.item, related: mapped.related.length > 0 ? mapped.related : fallback.related };
+  return { ...fallback, item: mapped.item, related: related.length > 0 ? related : fallback.related };
 }
 
 /** Hidden fallback: Cinemeta (or Anime Kitsu for `kitsu:` ids) + Spanish text from `localize.ts`. */
@@ -609,20 +679,10 @@ async function loadFallbackTitleDetail(item: MediaItem): Promise<TitleDetail> {
   const seasons = Array.from(new Set(episodes.map((e) => e.season))).sort((a, b) => a - b);
 
   // Related titles ("Quizás te guste")
-  const primaryGenre = enriched.genres.find((g) => g.toLowerCase() !== 'animation');
-  let related: MediaItem[] = [];
-  if (primaryGenre && reqType !== 'anime') {
-    const rel = await getJson(
-      `https://v3-cinemeta.strem.io/catalog/${reqType}/top/genre=${encodeURIComponent(primaryGenre)}.json`,
-    );
-    const rMetas = Array.isArray(rel?.metas) ? (rel.metas as Array<Record<string, unknown>>) : [];
-    related = rMetas
-      .map((m) => parseMetaSummary(m, false))
-      .filter((x): x is MediaItem => x !== null && x.id !== enriched.id)
-      .slice(0, 16);
-  }
+  const metaImdbId = typeof meta?.imdb_id === 'string' ? meta.imdb_id.trim() : undefined;
+  const related = await loadFallbackRelated(enriched, reqType, metaImdbId);
 
-  return { item: enriched, episodes, seasons, related };
+  return { item: enriched, episodes: episodes.map((e, i) => sanitizeEpisode(e, i)), seasons, related };
 }
 
 export async function fetchStremioStreams(

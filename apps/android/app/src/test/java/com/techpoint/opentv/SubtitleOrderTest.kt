@@ -14,6 +14,20 @@ class SubtitleOrderTest {
         ExternalSubtitle(id = id, url = "https://x/$id.srt", lang = lang, label = label, source = source)
 
     @Test
+    fun `availability lists latino, spanish and english once, best first`() {
+        val subs = listOf(
+            sub("a", "eng", "OpenSubtitles v3"),
+            sub("b", "fre", "OpenSubtitles v3"),
+            sub("c", "es-419", SubtitleOrder.SOURCE_SUBDL),
+            sub("d", "spa", "OpenSubtitles v3"),
+            sub("e", "eng", SubtitleOrder.SOURCE_SUBDL),
+        )
+        assertEquals(listOf("latino", "es", "en"), SubtitleOrder.availability(subs))
+        assertEquals(listOf("en"), SubtitleOrder.availability(listOf(sub("x", "en", "OpenSubtitles v3"))))
+        assertEquals(emptyList<String>(), SubtitleOrder.availability(listOf(sub("y", "fre", "OpenSubtitles v3"))))
+    }
+
+    @Test
     fun `sources go OpenSubtitles, SubDL, then SubtitleCat`() {
         val ordered = SubtitleOrder.order(
             listOf(
@@ -35,7 +49,7 @@ class SubtitleOrderTest {
                 sub("fr", "fre", os),
                 sub("en", "eng", os),
                 sub("es", "spa", os),
-                sub("la", "spn", os),
+                sub("la", "spl", os),
                 sub("dl-en", "en", SubtitleOrder.SOURCE_SUBDL),
                 sub("dl-es", "es", SubtitleOrder.SOURCE_SUBDL),
                 sub("dl-mx", "es-419", SubtitleOrder.SOURCE_SUBDL),
@@ -49,7 +63,9 @@ class SubtitleOrderTest {
     fun `language detection`() {
         assertTrue(SubtitleOrder.isLatamSpanish("es-MX"))
         assertTrue(SubtitleOrder.isLatamSpanish("es_419"))
-        assertTrue(SubtitleOrder.isLatamSpanish("spn"))
+        assertTrue(SubtitleOrder.isLatamSpanish("spl"))
+        assertFalse(SubtitleOrder.isLatamSpanish("spn"))
+        assertTrue(SubtitleOrder.isSpanish("spn"))
         assertFalse(SubtitleOrder.isLatamSpanish("es-ES"))
         assertFalse(SubtitleOrder.isLatamSpanish("spa"))
         assertTrue(SubtitleOrder.isSpanish("spa"))

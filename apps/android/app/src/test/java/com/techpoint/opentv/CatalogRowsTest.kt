@@ -38,6 +38,7 @@ class CatalogRowsTest {
         var checked = 0
         for (section in listOf("home", "movies", "series")) {
             for (spec in CatalogRows.specs(section)) {
+                if (!spec.lists.first().contains(":genre:")) continue
                 val m = genreUrl.find(spec.url) ?: continue
                 val kind = m.groupValues[1]
                 val id = CatalogRows.tmdbGenreId(kind, m.groupValues[2])!!
@@ -65,12 +66,15 @@ class CatalogRowsTest {
 
     @Test
     fun `anime rows try TMDB then the Kitsu season list`() {
-        val anime = CatalogRows.specs("anime")
+        val anime = CatalogRows.specs("anime", "2026-11-30")
+        assertEquals(7, anime.size)
         assertEquals(listOf("anime:season", SectionContent.ANIME_SEASON), anime.first().lists)
         assertEquals(
-            listOf("anime:season", "anime:airing", "anime:popular", "anime:top", "anime:movies"),
-            anime.map { it.lists.first() },
+            listOf("anime:season", "anime:airing", "anime:popular", "anime:top"),
+            anime.take(4).map { it.lists.first() },
         )
+        assertEquals("anime:movies", anime.last().lists.first())
+        assertTrue(anime.all { it.lists.first().startsWith("anime:") })
         assertEquals(CatalogRows.ListKind.ANIME_TMDB, CatalogRows.listKind("anime:airing"))
         assertEquals(CatalogRows.ListKind.ANIME_KITSU, CatalogRows.listKind(SectionContent.ANIME_SEASON))
         assertEquals(CatalogRows.ListKind.KIDS, CatalogRows.listKind(SectionContent.KIDS_TV_TOP))

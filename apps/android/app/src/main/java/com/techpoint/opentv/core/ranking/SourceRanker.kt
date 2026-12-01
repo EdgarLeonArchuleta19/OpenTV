@@ -16,6 +16,133 @@ import kotlin.math.ln
  * Torrentio-style user preferences and parallel torrent race alternatives.
  */
 object SourceRanker {
+    // ---- Subtitle languages announced in a release name (same rules as the PC app) ----
+
+    private val SubWords = setOf(
+        "sub", "subs", "subt", "subtitulo", "subtítulo", "subtitulos", "subtítulos", "subtitle", "subtitles",
+        "subtitulado", "subtitulada", "subtitulados", "subtituladas", "subbed",
+    )
+    private val SubLangWords = mapOf(
+        "lat" to "latino", "latino" to "latino", "latina" to "latino", "latam" to "latino",
+        "esp" to "es", "spa" to "es", "español" to "es", "espanol" to "es", "spanish" to "es", "es" to "es", "castellano" to "es",
+        "eng" to "en", "english" to "en", "inglés" to "en", "ingles" to "en",
+        "multi" to "multi", "varios" to "multi",
+    )
+    private val SubConnectors = setOf("en", "y", "and", "in", "con", "e")
+    private val SubStandalone = mapOf(
+        "vose" to "es", "esub" to "en", "esubs" to "en", "engsub" to "en", "engsubs" to "en",
+        "multisub" to "multi", "multisubs" to "multi", "msub" to "multi", "msubs" to "multi",
+    )
+    private val SubOrder = listOf("latino", "es", "en", "multi")
+    private val SubLangLabels = mapOf("latino" to "Latino", "es" to "Español", "en" to "Inglés", "multi" to "Varios idiomas")
+    private val WordRe = Regex("[a-z0-9áéíóúñü]+", RegexOption.IGNORE_CASE)
+
+    /** Subtitle languages a release name announces, best first, plus the text with those mentions blanked. */
+    fun scanSubtitleMentions(raw: String): Pair<List<String>, String> {
+        val words = WordRe.findAll(raw).map { it.value.lowercase() to it.range }.toList()
+        val found = HashSet<String>()
+        val used = HashSet<Int>()
+        if (Regex("""\bv\.o\.s\.e\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) found.add("es")
+        var i = 0
+        while (i < words.size) {
+            val w = words[i].first
+            val standalone = SubStandalone[w]
+            if (standalone != null) {
+                found.add(standalone); used.add(i); i++; continue
+            }
+            if (w == "multi" && i + 1 < words.size && words[i + 1].first in SubWords) {
+                found.add("multi"); used.add(i); used.add(i + 1); i += 2; continue
+            }
+            if (w !in SubWords) { i++; continue }
+            used.add(i)
+            val after = mutableListOf<String>()
+            var j = i + 1
+            while (j < words.size) {
+                val t = words[j].first
+                val lang = SubLangWords[t]
+                if (lang != null) { after.add(lang); used.add(j) } else if (t !in SubConnectors) break
+                j++
+            }
+            var langs: List<String> = after
+            if (langs.isEmpty()) {
+                val prev = words.getOrNull(i - 1)?.first?.let { SubLangWords[it] }
+                langs = when {
+                    prev != null -> { used.add(i - 1); listOf(prev) }
+                    w.startsWith("subtitulad") -> listOf("es")
+                    w == "subbed" -> listOf("en")
+                    else -> emptyList()
+                }
+            }
+            if ("latino" in langs) langs = langs.filter { it != "es" }
+            found.addAll(langs)
+            i++
+        }
+        val rest = StringBuilder(raw)
+        for (idx in used) {
+            val r = words[idx].second
+            for (k in r) rest.setCharAt(k, ' ')
+        }
+        return SubOrder.filter { it in found } to rest.toString()
+    }
+
+    fun detectSubtitleLangs(raw: String): List<String> = scanSubtitleMentions(raw).first
+
+    /** "Latino · Inglés" for the subtitle chip of a source row; "" when the name says nothing. */
+    fun subtitleLangsLabel(s: StreamSource): String = subtitleLangsLabel(s.subLangs)
+
+    /**
+     * Subtitle languages shown on one source row, best first: the ones its release name announces
+     * (inside the file) plus the external ones (OpenSubtitles/SubDL, usable with any source).
+     * Same as `rowSubtitleLangs` on PC.
+     */
+    fun rowSubtitleLangs(subLangs: List<String>, external: List<String>?): List<String> {
+        val all = (subLangs + external.orEmpty()).toSet()
+        return listOf("latino", "es", "en", "multi").filter { it in all }
+    }
+
+    /**
+     * The source exactly as its plugin sent it (name, title/description, file name), one line
+     * each, without repeated lines: the "Nombre original" view of the source picker (same as PC).
+     */
+    fun rawSourceText(s: StreamSource): String =
+        "${s.name}\n${s.title}\n${s.filename}".split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString("\n")
+
+    data class DisplayText(val main: String, val details: List<String>)
+
+    /**
+     * The plugin's own text arranged to read well in the source picker (same as PC):
+     * [DisplayText.main] = the file name (or the first real release line), shown big and never cut;
+     * [DisplayText.details] = every other line as sent, short labels joined by " · ".
+     */
+    fun sourceDisplayText(s: StreamSource): DisplayText {
+        val lines = rawSourceText(s).split('\n').filter { it.isNotEmpty() }
+        val file = s.filename.trim()
+        fun isRelease(l: String) = l.length > 20 && l.take(3).any { it.isLetter() && it.code < 128 }
+        val main = file.ifEmpty { lines.firstOrNull { isRelease(it) } ?: lines.firstOrNull().orEmpty() }
+        val details = mutableListOf<String>()
+        val shortRun = mutableListOf<String>()
+        fun flush() {
+            if (shortRun.isNotEmpty()) details.add(shortRun.joinToString(" · "))
+            shortRun.clear()
+        }
+        for (l in lines) {
+            if (l == main) continue
+            if (l.length <= 20) shortRun.add(l) else {
+                flush()
+                details.add(l)
+            }
+        }
+        flush()
+        return DisplayText(main, details)
+    }
+
+    /** Same label for a plain list of codes ('latino', 'es', 'en', 'multi'). */
+    fun subtitleLangsLabel(langs: List<String>): String = langs.joinToString(" · ") { SubLangLabels[it] ?: it }
+
 
     val LangLabels: Map<String, String> = mapOf(
         "latino" to "Latino",
@@ -39,8 +166,65 @@ object SourceRanker {
         "🇵🇹" to "pt", "🇧🇷" to "pt", "🇫🇷" to "fr",
         "🇮🇹" to "it", "🇩🇪" to "de", "🇷🇺" to "ru",
         "🇯🇵" to "ja", "🇰🇷" to "ko",
-        "🌎" to "multi", "🌐" to "multi", "🌍" to "multi",
     )
+    // Globe emojis are decoration in plugin names ("🌐 1080p"), never a language.
+
+    // Regional indicator pairs; written as code points (surrogate halves never match in java.util.regex).
+    private val CountryFlagRe = Regex("""[\x{1F1E6}-\x{1F1FF}]{2}""")
+    /** A bare flag list this long lists subtitle tracks too (no release carries that many dubs). */
+    private const val MANY_FLAGS = 4
+    private val MultiSubMarkRe = Regex("""\b(multi[\s._-]?subs?|m[\s._-]?subs?)\b""", RegexOption.IGNORE_CASE)
+
+    private fun flagLang(flag: String): String = FlagLangs.firstOrNull { it.first == flag }?.second ?: "other"
+
+    data class FlagRoles(val audio: List<String>, val subs: List<String>, val manySubs: Boolean)
+
+    /**
+     * Languages announced with flags, split by role (same as `splitFlagLangs` on PC):
+     * "🔊 … 🇺🇸🇯🇵" lines are audio, "💬 … 🇪🇸 +26" lines are subtitles; a bare list (Torrentio
+     * "🇬🇧 / 🇷🇺 / …") is audio only when short and not next to "Multi Subs", otherwise it names
+     * the subtitle tracks and never counts as audio.
+     */
+    fun splitFlagLangs(text: String): FlagRoles {
+        val audio = LinkedHashSet<String>()
+        val subs = LinkedHashSet<String>()
+        var manySubs = false
+        for (line in text.split('\n')) {
+            val flags = CountryFlagRe.findAll(line).map { it.value }.toList()
+            val more = Regex("""\+\s*\d+""").containsMatchIn(line)
+            when {
+                "💬" in line -> {
+                    flags.forEach { subs.add(flagLang(it)) }
+                    if (more || flags.size >= MANY_FLAGS) manySubs = true
+                }
+                "🔊" in line -> flags.forEach { audio.add(flagLang(it)) }
+                flags.isNotEmpty() -> {
+                    if (flags.size < MANY_FLAGS && !MultiSubMarkRe.containsMatchIn(line)) {
+                        flags.forEach { audio.add(flagLang(it)) }
+                    } else {
+                        flags.forEach { subs.add(flagLang(it)) }
+                        manySubs = true
+                    }
+                }
+            }
+        }
+        audio.remove("other")
+        return FlagRoles(audio.toList(), subs.toList(), manySubs)
+    }
+
+    /** Subtitle codes ("latino" | "es" | "en" | "multi") from flag languages. */
+    private fun subCodesFromFlags(flagLangs: List<String>, manySubs: Boolean): List<String> {
+        val out = LinkedHashSet<String>()
+        for (l in flagLangs) {
+            when (l) {
+                "latino" -> out.add("latino")
+                "castellano" -> out.add("es")
+                "en" -> out.add("en")
+            }
+        }
+        if (manySubs || flagLangs.any { it != "latino" && it != "castellano" && it != "en" }) out.add("multi")
+        return out.toList()
+    }
 
     private val SubsEsRe = Regex("""\b(vose|v\.o\.s\.e|subtitulad[oa]s?|subs?[\s._-]*(esp|spa|español|espanol|latino|lat|es))\b""", RegexOption.IGNORE_CASE)
     private val LatinoRe = Regex("""\b(latino|latina|latam|lat|latinoamerican[oa]|espa[ñn]ol[\s._-]*latino|dual[\s._-]*lat(ino)?)\b""", RegexOption.IGNORE_CASE)
@@ -154,8 +338,15 @@ object SourceRanker {
     fun enrich(raw: StreamSource): StreamSource {
         val combined = "${raw.name}\n${raw.title}\n${raw.filename}"
         val text = combined.replace(Regex("[\\[\\]()]"), " ")
-        var subsEs = false
-        val audioText = SubsEsRe.replace(text) {
+        // Subtitle mentions never count as audio languages ("Sub Latino" is not Latino audio).
+        val (nameSubLangs, textNoSubs) = scanSubtitleMentions(text)
+        val flagRoles = splitFlagLangs(combined)
+        val subSet = (nameSubLangs + subCodesFromFlags(flagRoles.subs, flagRoles.manySubs)).toMutableSet()
+        // "Varios idiomas" only when no wanted language is known.
+        if ("latino" in subSet || "es" in subSet || "en" in subSet) subSet.remove("multi")
+        val subLangs = SubOrder.filter { it in subSet }
+        var subsEs = "latino" in subLangs || "es" in subLangs
+        val audioText = SubsEsRe.replace(textNoSubs) {
             subsEs = true
             " "
         }
@@ -164,9 +355,7 @@ object SourceRanker {
         fun addLang(l: String) {
             if (l !in langs) langs.add(l)
         }
-        for ((flag, code) in FlagLangs) {
-            if (combined.contains(flag)) addLang(code)
-        }
+        flagRoles.audio.forEach { addLang(it) }
         if (LatinoRe.containsMatchIn(audioText)) addLang("latino")
         if (CastellanoRe.containsMatchIn(audioText)) addLang("castellano")
         if ("latino" !in langs && "castellano" !in langs && SpanishRe.containsMatchIn(audioText)) addLang("es")
@@ -178,7 +367,7 @@ object SourceRanker {
         if (Regex("""\b(russian|rus)\b""", RegexOption.IGNORE_CASE).containsMatchIn(audioText)) addLang("ru")
         if (Regex("""\b(japanese|jap|jpn|japon[eé]s)\b""", RegexOption.IGNORE_CASE).containsMatchIn(audioText)) addLang("ja")
 
-        val multi = MultiRe.containsMatchIn(audioText) || "multi" in langs
+        val multi = MultiRe.containsMatchIn(audioText)
         if (multi && "en" !in langs) addLang("en")
         val cleanLangs = langs.filter { it != "multi" }
 
@@ -216,6 +405,7 @@ object SourceRanker {
             isOriginal = cleanLangs.isEmpty(),
             isMulti = multi,
             hasSubsEs = subsEs,
+            subLangs = subLangs,
             isCam = isCam,
             isHevc = isHevc,
             isTenBit = isTenBit,
@@ -352,12 +542,10 @@ object SourceRanker {
     }
 
     private val LangOrder = listOf("latino", "castellano", "es", "en", "pt", "fr", "it", "de", "ru", "ja", "ko")
-    private val SpanishAudio = setOf("latino", "castellano", "es")
 
     /** Audio language in plain Spanish: "Latino", "Latino + Inglés", "Subtitulado", "Idioma original". */
+    /** Audio language in plain Spanish ("Latino", "Inglés + Japonés", "Idioma original"); subtitles go in the row chip. */
     fun plainLanguageLabel(s: StreamSource): String {
-        val hasSpanishAudio = s.langs.any { it in SpanishAudio }
-        if (!hasSpanishAudio && s.hasSubsEs) return "Subtitulado"
         val labels = LangOrder.filter { it in s.langs }.mapNotNull { LangLabels[it] }
         if (labels.isEmpty()) return "Idioma original"
         return labels.take(2).joinToString(" + ")
@@ -368,7 +556,7 @@ object SourceRanker {
 
     /** The one short secondary line of a picker row: plugin name plus HDR / Dolby Atmos. */
     fun sourceDetailLine(s: StreamSource): String = buildList {
-        add(s.addonName.ifBlank { "Plugin" })
+        add(s.addonName.ifBlank { "Fuente" })
         if (s.isHdr) add("HDR")
         if (s.isAtmos) add("Dolby Atmos")
     }.joinToString(" · ")
@@ -415,6 +603,7 @@ object SourceRanker {
      * then generic Spanish, Spanish subtitles, original audio and anything else.
      */
     fun langTier(s: StreamSource, prefs: SourcePrefs): Int {
+        if (prefs.anime) return animeLangRank(s)
         prefs.langs.forEachIndexed { idx, lang -> if (hasLang(s, lang)) return idx }
         val n = prefs.langs.size
         return when {
@@ -511,10 +700,11 @@ object SourceRanker {
     ): Double {
         var score = 0.0
 
-        // 1. Language priority (viewer's language always dominates)
-        var langMatched = false
+        // 1. Language: anime has its own order; everything else follows the viewer's audio list.
+        var langMatched = prefs.anime
+        if (prefs.anime) score += AnimeLangPoints[animeLangRank(s)]
         prefs.langs.forEachIndexed { idx, prefLang ->
-            if (hasLang(s, prefLang)) {
+            if (!langMatched && hasLang(s, prefLang)) {
                 score += (1000.0 - idx * 140.0)
                 langMatched = true
                 return@forEachIndexed
@@ -581,6 +771,19 @@ object SourceRanker {
     }
 
     /** Selects up to `maxAlts` compatible torrent alternatives for parallel racing in `opentv-core`. */
+    /**
+     * A race alternative must sound and read like the chosen source (same as PC): same audio
+     * (original stays original, never a dub) and, when the chosen one carries subtitles, at least
+     * one of them. Otherwise a faster torrent without the promised subtitles could win the race.
+     */
+    private fun sameRaceLanguage(chosen: StreamSource, alt: StreamSource): Boolean {
+        val audioOk = if (chosen.langs.isEmpty()) alt.langs.isEmpty() else alt.langs.any { it in chosen.langs }
+        if (!audioOk) return false
+        val wanted = chosen.subLangs.filter { it != "multi" }
+        if (wanted.isEmpty()) return true
+        return alt.subLangs.any { it in wanted }
+    }
+
     fun torrentRaceAlternatives(
         chosen: StreamSource,
         ranked: List<StreamSource>,
@@ -593,12 +796,37 @@ object SourceRanker {
             .filter { it.infoHash.lowercase(Locale.ROOT) != chosenHash }
             .filter { !it.isCam || chosen.isCam }
             .filter { it.seeders > 0 }
-            .filter { alt ->
-                chosen.langs.isEmpty() || alt.langs.any { it in chosen.langs } || (chosen.isOriginal && alt.isOriginal)
-            }
+            .filter { alt -> sameRaceLanguage(chosen, alt) }
             .take(maxAlts)
             .toList()
     }
+
+    /** Anime title: anime section, anime type or an old `kitsu:` id (same as PC `isAnimeTitle`). */
+    fun isAnimeTitle(item: MediaItem?): Boolean =
+        item != null && (item.isAnime || item.type == "anime" || item.id.startsWith("kitsu:"))
+
+    /** Source prefs for one title: anime titles rank by [animeLangRank] instead of the audio list. */
+    fun forTitle(prefs: SourcePrefs, item: MediaItem?): SourcePrefs =
+        if (isAnimeTitle(item)) prefs.copy(anime = true) else prefs
+
+    /**
+     * Anime language order (owner rule, same as PC): original audio with Latin-American or Spain
+     * Spanish subtitles, then original with English subtitles, then a Latino dub, then a Spain dub,
+     * then original audio with no subtitles announced, then anything else.
+     */
+    fun animeLangRank(s: StreamSource): Int {
+        val original = s.isOriginal || "ja" in s.langs
+        return when {
+            original && ("latino" in s.subLangs || "es" in s.subLangs) -> 0
+            original && "en" in s.subLangs -> 1
+            "latino" in s.langs -> 2
+            "castellano" in s.langs || "es" in s.langs -> 3
+            original -> 4
+            else -> 5
+        }
+    }
+
+    private val AnimeLangPoints = doubleArrayOf(1000.0, 860.0, 720.0, 580.0, 440.0, 120.0)
 
     fun hasLang(src: StreamSource, lang: String): Boolean {
         if (lang == "en") return "en" in src.langs || src.isOriginal

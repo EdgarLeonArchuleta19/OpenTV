@@ -11,7 +11,7 @@ import type {
   UserProfile,
   WatchProgress,
 } from '../types/models';
-import { PRESET_M3U_LISTS, isBuiltinUrl, seedBuiltinPlugins, stremioBaseFromUrl } from '../services/catalogs';
+import { PRESET_M3U_LISTS, isBuiltinUrl, isRetiredM3uUrl, seedBuiltinPlugins, stremioBaseFromUrl } from '../services/catalogs';
 import { desktopApi } from '../services/tauri';
 import { withThemeDefault } from '../services/theme';
 
@@ -79,6 +79,7 @@ function defaultState(): PersistedState {
       subtitlesEnabled: false,
       preferredSubLang: 'es',
       subtitleStyle: {
+        preset: 'cine',
         sizePx: 22,
         color: '#ffffff',
         bgAlpha: 0.65,
@@ -136,7 +137,9 @@ function loadInitialState(): PersistedState {
         activeProfileId,
         profileData,
         plugins: seedBuiltinPlugins(Array.isArray(parsed.plugins) ? parsed.plugins : []),
-        m3uPlaylists: Array.isArray(parsed.m3uPlaylists) ? parsed.m3uPlaylists : base.m3uPlaylists,
+        m3uPlaylists: Array.isArray(parsed.m3uPlaylists)
+          ? parsed.m3uPlaylists.filter((p) => p && typeof p.url === 'string' && !isRetiredM3uUrl(p.url))
+          : base.m3uPlaylists,
         sourcePrefs: { ...base.sourcePrefs, ...(parsed.sourcePrefs || {}) },
         appearance: withThemeDefault({ ...base.appearance, ...(parsed.appearance || {}) }),
         playback: {
@@ -159,7 +162,7 @@ function loadInitialState(): PersistedState {
           .filter((a) => a && typeof a.url === 'string')
           .map((a) => ({
             id: String(a.id || stremioBaseFromUrl(String(a.url))),
-            name: String(a.name || 'Plugin'),
+            name: String(a.name || 'Fuente'),
             url: String(a.url),
             baseUrl: String(a.baseUrl || stremioBaseFromUrl(String(a.url))),
             kind: a.kind === 'kino-js' ? 'kino-js' : 'stremio',
@@ -184,7 +187,7 @@ function loadInitialState(): PersistedState {
       const legacyM3u = JSON.parse(legacyM3uRaw) as Array<Record<string, unknown>>;
       if (Array.isArray(legacyM3u) && legacyM3u.length > 0) {
         base.m3uPlaylists = legacyM3u
-          .filter((x) => x && typeof x.url === 'string')
+          .filter((x) => x && typeof x.url === 'string' && !isRetiredM3uUrl(String(x.url)))
           .map((x, idx) => ({
             id: String(x.id || `m3u_${idx}`),
             name: String(x.name || 'Lista TV'),
@@ -201,13 +204,41 @@ function loadInitialState(): PersistedState {
 }
 
 let backupTimer: ReturnType<typeof setTimeout> | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: PersistedState | null = null;
+const SAVE_DEBOUNCE_MS = 600;
 
-function persist(next: PersistedState): void {
+/** Writes the latest pending state to localStorage right away (no-op when nothing is pending). */
+function flushPersist(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  const next = pendingSave;
+  pendingSave = null;
+  if (!next) return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     /* ignore storage quota */
   }
+}
+
+// Never lose the debounced write when the window closes, reloads or goes to the background.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPersist);
+  window.addEventListener('beforeunload', flushPersist);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPersist();
+  });
+}
+
+function persist(next: PersistedState): void {
+  // Serializing the whole state on every change (watch progress saves every few seconds during
+  // playback) blocked the main thread; coalesce bursts into one write.
+  pendingSave = next;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushPersist, SAVE_DEBOUNCE_MS);
   if (backupTimer) clearTimeout(backupTimer);
   backupTimer = setTimeout(() => {
     void desktopApi.backupWrite(next);
@@ -237,6 +268,7 @@ interface AppStore extends PersistedState {
   removePlugin: (url: string) => void;
   setPluginAllowLan: (url: string, allow: boolean) => void;
   addM3uPlaylist: (pl: M3uPlaylist) => void;
+  toggleM3uPlaylist: (url: string) => void;
   removeM3uPlaylist: (url: string) => void;
   updateSourcePrefs: (fn: (cur: SourcePrefs) => SourcePrefs) => void;
   updateAppearance: (fn: (cur: AppearancePrefs) => AppearancePrefs) => void;
@@ -485,6 +517,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (s.m3uPlaylists.some((x) => x.url.toLowerCase() === pl.url.toLowerCase())) return s;
         return { ...s, m3uPlaylists: [...s.m3uPlaylists, pl] };
       }),
+
+    toggleM3uPlaylist: (url) =>
+      updateAndSave((s) => ({
+        ...s,
+        m3uPlaylists: s.m3uPlaylists.map((x) =>
+          x.url.toLowerCase() === url.toLowerCase() ? { ...x, enabled: !x.enabled } : x,
+        ),
+      })),
 
     removeM3uPlaylist: (url) =>
       updateAndSave((s) => ({

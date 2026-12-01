@@ -16,6 +16,8 @@ export interface ProbedSubtitleTrack {
   title: string;
   label: string;
   textBased: boolean;
+  /** Bitmap track (PGS / VobSub): shown by burning it into the video (compat `burn=`). */
+  imageBased?: boolean;
 }
 
 export interface MediaProbeResponse {
@@ -99,10 +101,12 @@ export function buildCompatStreamUrl(
   startSec: number,
   audioIdx: number,
   mode: 'copy' | 'transcode',
+  burn?: number | null,
 ): string {
   const cleanBase = baseUrl.split('?')[0];
   const s = Math.max(0, Math.floor(startSec * 10) / 10);
-  return `${cleanBase}?start=${s}&audio=${audioIdx}&mode=${mode}`;
+  const burnPart = burn !== undefined && burn !== null && burn >= 0 ? `&burn=${burn}` : '';
+  return `${cleanBase}?start=${s}&audio=${audioIdx}&mode=${mode}${burnPart}`;
 }
 
 /** True for HLS playlists: `.m3u8` URLs, proxied `/hls/` children, or URLs the Rust resolver sniffed as HLS. */

@@ -67,6 +67,7 @@ object PluginCatalogs {
      * It is listed under "TV en vivo" together with the M3U lists; everything else is "Películas y series".
      */
     fun isLiveTvPlugin(p: InstalledPlugin): Boolean {
+        if (p.hasLive || p.kind == "live-web") return true
         val types = p.types.map { it.lowercase() }
         return types.any { it == "tv" || it == "channel" } && types.none { it == "movie" || it == "series" || it == "anime" }
     }
@@ -119,6 +120,9 @@ object PluginCatalogs {
     }
 
     val JsPluginHostMap: Map<String, String> = mapOf(
+        "addonlatam.duckdns.org" to "xuper-plugin/kino-plugin-addon-latam",
+        "bingebang.st" to "syberia1/bingebang",
+        "bingebang.to" to "syberia1/bingebang",
         "framextv.cc" to "baskettv23/Framextv",
         "framextv.xyz" to "syberia1/frametv",
         "gnulahd.nu" to "JuanDEVYT/GnulaHD_plugin",
@@ -134,6 +138,7 @@ object PluginCatalogs {
         "animeav1.com" to "LifReizei/K-Av1",
         "jkanime.net" to "Susejing/kino-plugin-Jkanime",
         "monoschinos.st" to "syberia1/MonosChinos",
+        "pigamer37.alwaysdata.net" to "xuper-plugin/kino-plugin-animes-es",
         "latanime.org" to "sonny-debug12/latanime-kino",
         "doramasyt.com" to "xuper-plugin/kino-plugin-doramasyt",
         "mundodonghua.com" to "xuper-plugin/kino-plugin-mundodonghua",
@@ -142,20 +147,33 @@ object PluginCatalogs {
         "tvenvivo.org" to "xuper-plugin/kino-plugin-tvenvivo",
     )
 
+    private val RetiredM3uUrls = setOf(
+        "https://dearbulut.github.io/iptv/playlists/category/sports.m3u",
+        "https://m3u.cl/lista/MX.m3u",
+        "https://iptv-org.github.io/iptv/countries/ar.m3u",
+        "https://iptv-org.github.io/iptv/countries/co.m3u",
+        "https://iptv-org.github.io/iptv/countries/mx.m3u",
+        "https://iptv-org.github.io/iptv/languages/spa.m3u",
+        "https://iptv-org.github.io/iptv/categories/kids.m3u",
+        "https://iptv-org.github.io/iptv/categories/news.m3u",
+        "https://iptv-org.github.io/iptv/categories/documentary.m3u",
+        "https://iptv-org.github.io/iptv/categories/sports.m3u",
+        "https://iptv-org.github.io/iptv/categories/movies.m3u",
+        "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_mx.m3u",
+        "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_ar.m3u",
+        "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_es.m3u",
+        "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_es.m3u",
+    )
+
+    fun isRetiredM3uUrl(url: String): Boolean = url.trim().lowercase() in RetiredM3uUrls
+
     val PresetM3uLists: List<M3uPlaylist> = listOf(
+        M3uPlaylist("free_sports_world", "Deportes del Mundo", "https://raw.githubusercontent.com/freecasthub/public-iptv/main/sports.m3u", "Fuentes deportivas oficiales: FIFA+, Red Bull TV, Motorsport.tv, Teledeporte, Esport3 y L’Équipe"),
+        M3uPlaylist("official_news_world", "Noticias Oficiales del Mundo", "https://raw.githubusercontent.com/freecasthub/public-iptv/main/news.m3u", "HLS oficial: DW Español, France 24, BBC, ABC News Live, Al Jazeera, NHK World y Euronews"),
+        M3uPlaylist("official_channels_world", "Emisoras Oficiales del Mundo", "https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u", "Canales públicos y legales verificados: noticias, deportes, cultura, educación y meteorología"),
+        M3uPlaylist("free_tv_curated", "TV Gratis Curada", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8", "Selección HD de canales públicos y FAST: Pluto TV, Plex, Roku, Samsung TV Plus y YouTube"),
         M3uPlaylist("pluto_mx", "Pluto TV México y Latam", "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_mx.m3u", "200+ canales gratis en español: cine, series, anime, deportes e infantil"),
-        M3uPlaylist("plex_mx", "Plex TV en Español", "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plex_mx.m3u", "270+ canales gratis 24/7 de películas, series, acción y documentales"),
-        M3uPlaylist("pluto_ar", "Pluto TV Cono Sur", "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_ar.m3u", "190+ canales gratis de películas, comedias y series en español"),
         M3uPlaylist("es_tdt", "TDTChannels España (Oficial)", "https://www.tdtchannels.com/lists/tv.m3u8", "Canales abiertos verificados con guía de programación"),
-        M3uPlaylist("samsung_es", "Samsung TV Plus", "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_es.m3u", "180+ canales continuos de cine, series, documentales y música"),
-        M3uPlaylist("pluto_es", "Pluto TV España", "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_es.m3u", "150+ canales gratis: cine, series, policiacas e infantil"),
-        M3uPlaylist("latam_spa", "TV Abierta Hispana", "https://iptv-org.github.io/iptv/languages/spa.m3u", "Canales en español de México, Argentina, Colombia, Chile, Perú y más"),
-        M3uPlaylist("sports_iptv", "Deportes en Vivo", "https://iptv-org.github.io/iptv/categories/sports.m3u", "Canales deportivos, fútbol y transmisiones de competiciones"),
-        M3uPlaylist("movies_iptv", "Cine y Series 24/7", "https://iptv-org.github.io/iptv/categories/movies.m3u", "Cine clásico, acción y canales continuos de películas"),
-        M3uPlaylist("kids", "Infantil y Caricaturas", "https://iptv-org.github.io/iptv/categories/kids.m3u", "Canales de dibujos animados y programación familiar"),
-        M3uPlaylist("news", "Noticias 24 Horas", "https://iptv-org.github.io/iptv/categories/news.m3u", "Noticieros en vivo en español e internacionales"),
-        M3uPlaylist("documentary", "Documentales y Naturaleza", "https://iptv-org.github.io/iptv/categories/documentary.m3u", "Naturaleza, historia, ciencia y exploración"),
-        M3uPlaylist("mx", "México (Canales Abiertos)", "https://iptv-org.github.io/iptv/countries/mx.m3u", "Canales nacionales y regionales de México"),
     )
 
     val CommunityCatalog: List<CommunityPlugin> = listOf(
@@ -203,6 +221,91 @@ object PluginCatalogs {
             logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cinehdplus/HEAD/icon.png",
         ),
         CommunityPlugin(
+            id = "sololatino",
+            name = "SoloLatino",
+            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/kino-plugin.json",
+            description = "Películas, series, anime y doramas en latino desde SoloLatino",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/icon.png",
+            tvEssential = true,
+            recommendedRankTv = 4,
+        ),
+        CommunityPlugin(
+            id = "serieskao",
+            name = "SeriesKao",
+            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/kino-plugin.json",
+            description = "Series, anime, doramas y películas en español desde SeriesKao",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/icon.png",
+            tvEssential = true,
+            recommendedRankTv = 5,
+        ),
+        CommunityPlugin(
+            id = "pelicuseries",
+            name = "PelicuSeries",
+            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-addon-latam/HEAD/kino-plugin.json",
+            description = "Películas y series latinas con estrenos al día y géneros del addon Addon Latam",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-addon-latam/HEAD/icon.png",
+            tvEssential = true,
+            recommendedRankTv = 6,
+        ),
+        CommunityPlugin(
+            id = "fuegocine",
+            name = "FuegoCine",
+            url = "https://raw.githubusercontent.com/JuanDEVYT/FuegoCine_plugin/HEAD/kino-plugin.json",
+            description = "Películas y series en español desde FuegoCine con servidores alternativos",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/JuanDEVYT/FuegoCine_plugin/HEAD/icon.png",
+        ),
+        CommunityPlugin(
+            id = "pelispanda",
+            name = "Pelispanda",
+            url = "https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/kino-plugin.json",
+            description = "Películas, series y anime HD de Pelispanda en latino y castellano",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/icon.png",
+        ),
+        CommunityPlugin(
+            id = "pelispro",
+            name = "PelisPro",
+            url = "https://raw.githubusercontent.com/baskettv23/Pelispro/HEAD/kino-plugin.json",
+            description = "Películas y series HD de PelisPro en latino y castellano",
+            category = "directas",
+            kind = "kino-js",
+        ),
+        CommunityPlugin(
+            id = "bingebang",
+            name = "BingeBang",
+            url = "https://raw.githubusercontent.com/syberia1/bingebang/HEAD/kino-plugin.json",
+            description = "Películas y series de BingeBang con reproducción por navegador integrado",
+            category = "directas",
+            kind = "kino-js",
+        ),
+        CommunityPlugin(
+            id = "animes_es",
+            name = "AnimES",
+            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/kino-plugin.json",
+            description = "Anime en español latino y subtitulado desde AnimES",
+            category = "directas",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png",
+        ),
+        CommunityPlugin(
+            id = "area_documental",
+            name = "Área Documental",
+            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/kino-plugin.json",
+            description = "Más de 2.000 documentales en español con capítulos y subtítulos",
+            category = "documentales",
+            kind = "kino-js",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/icon.png",
+        ),
+        CommunityPlugin(
             id = "torrentio",
             name = "Torrentio",
             url = "https://torrentio.strem.fun/manifest.json",
@@ -218,10 +321,9 @@ object PluginCatalogs {
             id = "deepflix",
             name = "DeepFlix",
             url = "https://mg.homelabx.qzz.io/manifest.json",
-            description = "Películas y series en español latino por enlace directo, sin torrents",
+            description = "Fuente latina; actualmente no devuelve enlaces verificados",
             category = "directas",
             kind = "stremio",
-            tvEssential = true,
         ),
         CommunityPlugin(
             id = "cncverse",
@@ -289,14 +391,18 @@ object PluginCatalogs {
             tvEssential = true,
         ),
     ) + PresetM3uLists.map { list ->
-        val tvEss = list.id in setOf("pluto_mx", "plex_mx", "pluto_ar", "es_tdt", "latam_spa", "sports_iptv")
+        val tvEss = list.id in setOf(
+            "free_sports_world",
+            "official_news_world",
+            "official_channels_world",
+            "free_tv_curated",
+            "pluto_mx",
+            "es_tdt",
+        )
         val cat = when (list.id) {
-            "pluto_mx", "plex_mx", "pluto_ar", "samsung_es", "pluto_es" -> "gratis"
-            "sports_iptv" -> "deportes"
-            "movies_iptv" -> "cine"
-            "kids" -> "infantil"
-            "news" -> "noticias"
-            "documentary" -> "documentales"
+            "pluto_mx", "free_tv_curated", "official_channels_world" -> "gratis"
+            "free_sports_world" -> "deportes"
+            "official_news_world" -> "noticias"
             else -> "paises"
         }
         CommunityPlugin(

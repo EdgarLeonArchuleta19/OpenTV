@@ -578,6 +578,26 @@ impl TorrentEngine {
         }
     }
 
+    /// `torrentWarm`: starts the session (DHT bootstrap, listener) in the background
+    /// so a later torrent play skips the cold start. Idempotent and cheap: returns at
+    /// once, and does nothing when the session already exists or is starting.
+    /// Low-memory devices call it only when a title actually offers torrents.
+    pub async fn warm(&self) -> Value {
+        let ready = match self.session.try_lock() {
+            Ok(guard) => guard.is_some(),
+            // Locked: a start (or this same warm-up) is already in progress.
+            Err(_) => return json!({ "warm": false, "starting": true }),
+        };
+        if ready {
+            return json!({ "warm": true });
+        }
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _ = engine.ensure_session().await;
+        });
+        json!({ "warm": false, "starting": true })
+    }
+
     async fn ensure_session(&self) -> Result<Arc<Session>, String> {
         let mut guard = self.session.lock().await;
         if let Some(ref s) = *guard {
@@ -632,9 +652,14 @@ impl TorrentEngine {
         let mut from_sources: Vec<String> = Vec::new();
         for s in sources {
             let trimmed = s.trim();
+            // Stremio form is "tracker:<url>"; the apps already strip that prefix, so a bare
+            // announce URL is accepted too. Either way it goes through the public-host check below.
+            let lower = trimmed.to_ascii_lowercase();
+            let bare = ["udp://", "http://", "https://", "wss://"].iter().any(|p| lower.starts_with(p));
             if let Some(tr) = trimmed
                 .strip_prefix("tracker:")
                 .or_else(|| trimmed.strip_prefix("TRACKER:"))
+                .or(if bare { Some(trimmed) } else { None })
             {
                 let tr = tr.trim();
                 if !tr.is_empty()
@@ -781,23 +806,38 @@ impl TorrentEngine {
             let trackers = self.build_trackers(&job.cand.sources).await;
             let magnet = build_magnet_uri(&job.cand.hash, &trackers);
             let sub_folder = format!("stream-{}-{}", &job.cand.hash[..8], random_hex(4));
-            let add_opts = AddTorrentOptions {
+            // A known fileIdx selects the file at add time, so librqbit never queues
+            // pieces of the other files of a season pack between metadata and the
+            // first race tick (`pick_file` still runs for unknown / invalid indexes).
+            let known_file = job.cand.file_idx;
+            let job_peer_opts = peer_opts.clone();
+            let make_opts = move |only_files: Option<Vec<usize>>| AddTorrentOptions {
                 overwrite: true,
                 paused: false,
-                sub_folder: Some(sub_folder),
-                trackers: Some(trackers),
+                only_files,
+                sub_folder: Some(sub_folder.clone()),
+                trackers: Some(trackers.clone()),
                 peer_limit,
-                peer_opts: peer_opts.clone(),
+                peer_opts: job_peer_opts.clone(),
                 ..Default::default()
             };
             let sess_c = session.clone();
             let tx_c = tx.clone();
             let gen_c = self.race_gen.clone();
             let jh = tokio::spawn(async move {
-                let res = match sess_c
-                    .add_torrent(AddTorrent::from_url(magnet), Some(add_opts))
-                    .await
-                {
+                let mut added = sess_c
+                    .add_torrent(
+                        AddTorrent::from_url(magnet.clone()),
+                        Some(make_opts(known_file.map(|i| vec![i]))),
+                    )
+                    .await;
+                // An out-of-range fileIdx makes librqbit reject the add: retry without it.
+                if added.is_err() && known_file.is_some() && gen_c.load(Ordering::SeqCst) == my_gen {
+                    added = sess_c
+                        .add_torrent(AddTorrent::from_url(magnet), Some(make_opts(None)))
+                        .await;
+                }
+                let res = match added {
                     Ok(resp) => match resp.into_handle() {
                         Some(h) => {
                             if gen_c.load(Ordering::SeqCst) != my_gen {
@@ -1549,6 +1589,36 @@ mod tests {
             .await;
         assert!(!list.iter().any(|t| t.contains("10.0.0.1") || t.contains("127.0.0.1")));
         assert!(list.iter().any(|t| t == "udp://8.8.8.8:6969/announce"));
+    }
+
+    #[tokio::test]
+    async fn bare_plugin_trackers_are_accepted_and_still_guarded() {
+        // PC and Android send trackers with the "tracker:" prefix already stripped.
+        let dir = std::env::temp_dir().join(format!("opentv-trk-bare-{}", std::process::id()));
+        let engine = TorrentEngine::new(reqwest::Client::new(), dir, true);
+        let list = engine
+            .build_trackers(&[
+                "udp://8.8.4.4:6969/announce".to_string(),
+                "http://192.168.1.1/announce".to_string(),
+                "not-a-tracker".to_string(),
+            ])
+            .await;
+        assert!(list.iter().any(|t| t == "udp://8.8.4.4:6969/announce"));
+        assert!(!list.iter().any(|t| t.contains("192.168.1.1") || t == "not-a-tracker"));
+    }
+
+    #[test]
+    fn candidates_read_info_hash_and_sources_keys() {
+        // Same keys PC (PlayerScreen.tsx) and Android (OpenTvPlayer.kt) send to torrentStart.
+        let opts = serde_json::json!({
+            "infoHash": "08ADA5A7A6183AAE1E09D831DF6748D566095A10",
+            "sources": ["udp://8.8.8.8:6969/announce"],
+            "alternatives": [{ "infoHash": "18ada5a7a6183aae1e09d831df6748d566095a10" }],
+        });
+        let c = candidates_from(&opts, 3);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].hash, "08ada5a7a6183aae1e09d831df6748d566095a10");
+        assert_eq!(c[0].sources, vec!["udp://8.8.8.8:6969/announce".to_string()]);
     }
 
     #[test]

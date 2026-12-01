@@ -21,7 +21,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { EpgNowNext, EpgProgram, LiveChannel, M3uPlaylist } from '../types/models';
+import type { EpgNowNext, EpgProgram, InstalledPlugin, LiveChannel, M3uPlaylist } from '../types/models';
 import {
   epgKeyOf,
   loadChannelSchedule12h,
@@ -45,6 +45,7 @@ import { LiveSelect, type LiveSelectOption } from '../components/LiveSelect';
 
 interface LiveTvScreenProps {
   playlists: M3uPlaylist[];
+  plugins: InstalledPlugin[];
   favoriteUrls: string[];
   recentChannels: LiveChannel[];
   isFullscreen: boolean;
@@ -70,8 +71,9 @@ const NO_PROGRAMMES: EpgProgram[] = [];
  * - RIGHT: channel panel (playlist/category selects, search, numbered channel rows with `VIENDO`).
  * - Fullscreen: the same player fills the screen with the `pi-v2` HUD and slide-in channel drawer.
  */
-export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
+const LiveTvScreenView: React.FC<LiveTvScreenProps> = ({
   playlists,
+  plugins,
   favoriteUrls,
   recentChannels,
   isFullscreen,
@@ -92,12 +94,12 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
   const scheduleReqRef = useRef<string>('');
 
   // Seed from the in-memory cache so re-entering the tab renders instantly.
-  const [channels, setChannels] = useState<LiveChannel[]>(() => peekLiveChannels(playlists)?.channels || []);
+  const [channels, setChannels] = useState<LiveChannel[]>(() => peekLiveChannels(playlists, plugins)?.channels || []);
   const [epgMap, setEpgMap] = useState<Record<string, EpgNowNext>>(() => {
-    const cached = peekLiveChannels(playlists);
+    const cached = peekLiveChannels(playlists, plugins);
     return (cached && peekEpgNowNext(cached.epgUrls)) || {};
   });
-  const [loading, setLoading] = useState<boolean>(() => !peekLiveChannels(playlists));
+  const [loading, setLoading] = useState<boolean>(() => !peekLiveChannels(playlists, plugins));
   const [activeChannel, setActiveChannel] = useState<LiveChannel | null>(null);
   const [prevChannel, setPrevChannel] = useState<LiveChannel | null>(null);
   const [streamStatus, setStreamStatus] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
@@ -129,8 +131,8 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
   useEffect(() => {
     let alive = true;
     const force = listReloadNonce > 0;
-    if (force || !peekLiveChannels(playlists)) setLoading(true);
-    loadLiveChannels(playlists, force).then(async ({ channels: list, epgUrls }) => {
+    if (force || !peekLiveChannels(playlists, plugins)) setLoading(true);
+    loadLiveChannels(playlists, plugins, force).then(async ({ channels: list, epgUrls }) => {
       if (!alive) return;
       setChannels(list);
       setLoading(false);
@@ -150,7 +152,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
     return () => {
       alive = false;
     };
-  }, [playlists, listReloadNonce]);
+  }, [playlists, plugins, listReloadNonce]);
 
   // Keeps the "AHORA" progress bar and the card roll-over current.
   useEffect(() => {
@@ -313,9 +315,14 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
     v.muted = muted;
   }, [volume, muted]);
 
-  // Playlist scope: only offered when more than one list is enabled.
+  // Source scope: M3U lists and live-web/live plugins appear as selectable sources.
   const enabledPlaylists = useMemo(() => playlists.filter((p) => p.enabled && p.url), [playlists]);
-  const playlistScope = enabledPlaylists.length > 1 && enabledPlaylists.some((p) => p.id === selectedPlaylist)
+  const enabledLivePlugins = useMemo(
+    () => plugins.filter((p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive))),
+    [plugins],
+  );
+  const sourceCount = enabledPlaylists.length + enabledLivePlugins.length;
+  const playlistScope = sourceCount > 1 && [...enabledPlaylists, ...enabledLivePlugins].some((p) => p.id === selectedPlaylist)
     ? selectedPlaylist
     : ALL_PLAYLISTS;
 
@@ -339,36 +346,44 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
     [groupCounts],
   );
 
+  // O(1) favourite lookups for the long channel lists (`includes` ran once per rendered row).
+  const favoriteSet = useMemo(() => new Set(favoriteUrls), [favoriteUrls]);
+
   const allGroups = useMemo(() => ['Todos', 'Favoritos', 'Recientes', ...m3uGroups], [m3uGroups]);
   const groupScope = allGroups.includes(selectedGroup) ? selectedGroup : 'Todos';
 
   const groupOptions = useMemo<LiveSelectOption[]>(
     () => [
       { value: 'Todos', label: 'Todos', count: scopedChannels.length },
-      { value: 'Favoritos', label: 'Favoritos', count: scopedChannels.filter((c) => favoriteUrls.includes(c.url)).length },
+      { value: 'Favoritos', label: 'Favoritos', count: scopedChannels.filter((c) => favoriteSet.has(c.url)).length },
       { value: 'Recientes', label: 'Recientes', count: scopedRecents.length },
       ...m3uGroups.map((g) => ({ value: g, label: g, count: groupCounts.get(g) || 0 })),
     ],
-    [favoriteUrls, groupCounts, m3uGroups, scopedChannels, scopedRecents.length],
+    [favoriteSet, groupCounts, m3uGroups, scopedChannels, scopedRecents.length],
   );
 
   const playlistOptions = useMemo<LiveSelectOption[] | null>(() => {
-    if (enabledPlaylists.length < 2) return null;
+    if (sourceCount < 2) return null;
     return [
-      { value: ALL_PLAYLISTS, label: 'Todas las listas', count: channels.length },
+      { value: ALL_PLAYLISTS, label: 'Todas las fuentes', count: channels.length },
       ...enabledPlaylists.map((p) => ({
         value: p.id,
         label: p.name || 'Lista M3U',
         count: channels.filter((c) => c.playlistId === p.id).length,
       })),
+      ...enabledLivePlugins.map((p) => ({
+        value: p.id,
+        label: p.name || 'Fuente en vivo',
+        count: channels.filter((c) => c.playlistId === p.id).length,
+      })),
     ];
-  }, [channels, enabledPlaylists]);
+  }, [channels, enabledLivePlugins, enabledPlaylists, sourceCount]);
 
   const filterList = useCallback(
     (grp: string, q: string) => {
       const ql = q.trim().toLowerCase();
       let base = scopedChannels;
-      if (grp === 'Favoritos') base = scopedChannels.filter((c) => favoriteUrls.includes(c.url));
+      if (grp === 'Favoritos') base = scopedChannels.filter((c) => favoriteSet.has(c.url));
       else if (grp === 'Recientes') base = scopedRecents;
       else if (grp !== 'Todos') base = scopedChannels.filter((c) => c.group === grp);
       if (!ql) return base;
@@ -379,11 +394,26 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
           Boolean(epgFor(c)?.now?.title?.toLowerCase().includes(ql)),
       );
     },
-    [epgFor, favoriteUrls, scopedChannels, scopedRecents],
+    [epgFor, favoriteSet, scopedChannels, scopedRecents],
   );
 
   const visibleChannels = useMemo(() => filterList(groupScope, query), [filterList, groupScope, query]);
   const guideChannels = useMemo(() => filterList(guideGroup, guideQuery), [filterList, guideGroup, guideQuery]);
+
+  const pickFromGuide = useCallback(
+    (ch: LiveChannel) => {
+      selectChannel(ch);
+      setGuideOpen(false);
+    },
+    [selectChannel],
+  );
+  const pickFromDrawer = useCallback(
+    (ch: LiveChannel) => {
+      selectChannel(ch);
+      setFsDrawerOpen(false);
+    },
+    [selectChannel],
+  );
 
   // Stable channel numbers: position in the full (all playlists) list.
   const channelNumbers = useMemo(() => new Map(channels.map((c, i) => [c.url, i + 1])), [channels]);
@@ -545,7 +575,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
         <p className="max-w-md text-[14px] text-fg/55 light:text-muted">
           {hasEnabled
             ? 'Revisa tu conexión o vuelve a intentar cargar tus listas M3U configuradas.'
-            : 'Agrega una lista M3U gratuita o propia desde Plugins para ver canales en vivo con guía de programación.'}
+            : 'Agrega una lista M3U gratuita o propia desde Fuentes para ver canales en vivo con guía de programación.'}
         </p>
         <div className="flex items-center gap-3">
           {hasEnabled && (
@@ -563,7 +593,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
             style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
             className="rounded-xl px-6 py-2.5 text-[14px] font-bold cursor-pointer"
           >
-            Ir a Plugins
+            Ir a Fuentes
           </button>
         </div>
       </div>
@@ -571,7 +601,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
   }
 
   const activeChannelIndex = activeChannel ? channelNumbers.get(activeChannel.url) || 0 : 0;
-  const isFav = activeChannel ? favoriteUrls.includes(activeChannel.url) : false;
+  const isFav = activeChannel ? favoriteSet.has(activeChannel.url) : false;
   const nowCard = programmeCards.find((c) => c.kind === 'now');
   const nextCard = programmeCards.find((c) => c.kind === 'next');
   const epgLine = [
@@ -644,7 +674,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
             <button
               type="button"
               onClick={togglePause}
-              className="absolute top-1/2 left-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-fg/25 bg-page/60 text-fg backdrop-blur-md transition hover:bg-page/80 cursor-pointer"
+              className="absolute top-1/2 left-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-fg/25 bg-page/90 text-fg transition hover:bg-page/95 cursor-pointer"
             >
               <Play className="ml-1 h-9 w-9 fill-current" />
             </button>
@@ -690,7 +720,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                   type="button"
                   onClick={onToggleFullscreen}
                   aria-label="Salir de pantalla completa"
-                  className="flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/65 text-fg backdrop-blur-md hover:bg-fg/20 cursor-pointer"
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-fg/20 bg-surface/90 text-fg hover:bg-[color-mix(in_srgb,var(--ot-text)_20%,var(--ot-surface))] cursor-pointer"
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
@@ -845,7 +875,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
 
           {/* Fullscreen Slide-In Channel Drawer */}
           {isFullscreen && fsDrawerOpen && (
-            <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-30 flex w-96 flex-col border-l border-fg/10 bg-[#111114]/95 backdrop-blur-xl">
+            <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-30 flex w-96 flex-col border-l border-fg/10 bg-[#111114]/[0.97]">
               <div className="flex items-center justify-between border-b border-fg/[0.08] px-5 py-4">
                 <span className="font-display text-[17px] font-bold text-fg">Canales ({visibleChannels.length})</span>
                 <button
@@ -857,29 +887,15 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                 </button>
               </div>
               <div className="ot-scroll flex-1 space-y-1 overflow-y-auto p-3">
-                {visibleChannels.map((ch) => {
-                  const isCur = activeChannel?.url === ch.url;
-                  const epg = epgFor(ch);
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => {
-                        selectChannel(ch);
-                        setFsDrawerOpen(false);
-                      }}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition cursor-pointer ${
-                        isCur ? 'bg-fg/15 text-fg' : 'text-fg/80 hover:bg-fg/[0.07]'
-                      }`}
-                    >
-                      <ChannelThumb channel={ch} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-semibold">{ch.name}</div>
-                        {epg?.now && <div className="truncate text-[12px] text-fg/50 light:text-muted">{epg.now.title}</div>}
-                      </div>
-                    </button>
-                  );
-                })}
+                {visibleChannels.map((ch) => (
+                  <DrawerChannelRow
+                    key={ch.id}
+                    channel={ch}
+                    isCur={activeChannel?.url === ch.url}
+                    nowTitle={epgFor(ch)?.now?.title || ''}
+                    onPick={pickFromDrawer}
+                  />
+                ))}
               </div>
             </div>
           )}
@@ -1104,7 +1120,7 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                   </span>
                   <ChannelThumb channel={ch} size="row" />
                   <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{ch.name}</span>
-                  {favoriteUrls.includes(ch.url) && <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[#ffd34d] light:text-[#b45309]" />}
+                  {favoriteSet.has(ch.url) && <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[#ffd34d] light:text-[#b45309]" />}
                   {isCur && (
                     <span
                       style={{ color: 'var(--ot-accent)' }}
@@ -1230,73 +1246,17 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
               {/* Right 3-Column Horizontal Channel Cards Grid (exact `guia.jpg`) */}
               <div className="ot-scroll flex-1 overflow-y-auto p-6">
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-                  {guideChannels.map((ch) => {
-                    const isCur = activeChannel?.url === ch.url;
-                    const fav = favoriteUrls.includes(ch.url);
-                    const epg = epgFor(ch);
-                    return (
-                      <div
-                        key={ch.id}
-                        onClick={() => {
-                          selectChannel(ch);
-                          setGuideOpen(false);
-                        }}
-                        className={`group relative flex h-[88px] cursor-pointer items-center gap-3.5 rounded-[16px] border px-3.5 transition hover:-translate-y-0.5 ${
-                          isCur
-                            ? 'border-fg/55 bg-fg/[0.1]'
-                            : 'border-fg/[0.07] bg-fg/[0.045] hover:border-fg/18 hover:bg-fg/[0.09]'
-                        }`}
-                      >
-                        {/* Dark rectangular logo box (`lg-logo`) */}
-                        <div className="flex h-[56px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[#0e0e11] p-1.5">
-                          {ch.logo ? (
-                            <img
-                              src={resizedImageUrl(ch.logo, 160)}
-                              alt={ch.name}
-                              loading="lazy"
-                              className="h-full w-full object-contain"
-                            />
-                          ) : (
-                            <span className="text-[20px] font-bold text-white/50">
-                              {ch.name.charAt(0).toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1 pr-6">
-                          <div className="line-clamp-2 text-[14.5px] leading-tight font-semibold text-fg">
-                            {ch.name}
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 text-[12px]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-[#ff4d4f] shadow-[0_0_0_2.5px_rgba(255,77,79,0.2)]" />
-                              <span className={isCur ? 'font-semibold text-fg' : 'text-fg/55 light:text-muted'}>
-                                {isCur ? 'Viendo ahora' : 'En vivo'}
-                              </span>
-                            </span>
-                          </div>
-                          {epg?.now && (
-                            <div className="mt-0.5 truncate text-[11.5px] text-fg/70">{epg.now.title}</div>
-                          )}
-                        </div>
-
-                        {/* Hover Favorite star */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFavorite(ch.url);
-                          }}
-                          title="Favorito"
-                          className={`absolute top-1/2 right-2.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-fg/10 transition hover:bg-fg/25 cursor-pointer ${
-                            fav ? 'text-[#ffd34d] light:text-[#b45309] opacity-100' : 'text-fg opacity-0 group-hover:opacity-100'
-                          }`}
-                        >
-                          <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-                        </button>
-                      </div>
-                    );
-                  })}
+                  {guideChannels.map((ch) => (
+                    <GuideChannelCard
+                      key={ch.id}
+                      channel={ch}
+                      isCur={activeChannel?.url === ch.url}
+                      fav={favoriteSet.has(ch.url)}
+                      nowTitle={epgFor(ch)?.now?.title || ''}
+                      onPick={pickFromGuide}
+                      onToggleFavorite={onToggleFavorite}
+                    />
+                  ))}
                   {guideChannels.length === 0 && (
                     <div className="col-span-full py-16 text-center text-[15px] text-fg/50 light:text-muted">
                       No hay canales para mostrar.
@@ -1384,6 +1344,84 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
     </div>
   );
 };
+
+/** One row of the fullscreen channel drawer (memoized: the drawer can list thousands of channels). */
+const DrawerChannelRow = React.memo<{
+  channel: LiveChannel;
+  isCur: boolean;
+  nowTitle: string;
+  onPick: (ch: LiveChannel) => void;
+}>(({ channel: ch, isCur, nowTitle, onPick }) => (
+  <button
+    type="button"
+    onClick={() => onPick(ch)}
+    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition cursor-pointer [contain-intrinsic-size:auto_64px] [content-visibility:auto] ${
+      isCur ? 'bg-fg/15 text-fg' : 'text-fg/80 hover:bg-fg/[0.07]'
+    }`}
+  >
+    <ChannelThumb channel={ch} size="sm" />
+    <div className="min-w-0 flex-1">
+      <div className="truncate text-[14px] font-semibold">{ch.name}</div>
+      {nowTitle && <div className="truncate text-[12px] text-fg/50 light:text-muted">{nowTitle}</div>}
+    </div>
+  </button>
+));
+
+/** One card of the "Guía" grid (memoized; off-screen cards skip layout/paint). */
+const GuideChannelCard = React.memo<{
+  channel: LiveChannel;
+  isCur: boolean;
+  fav: boolean;
+  nowTitle: string;
+  onPick: (ch: LiveChannel) => void;
+  onToggleFavorite: (url: string) => void;
+}>(({ channel: ch, isCur, fav, nowTitle, onPick, onToggleFavorite }) => (
+  <div
+    onClick={() => onPick(ch)}
+    className={`group relative flex h-[88px] cursor-pointer items-center gap-3.5 rounded-[16px] border px-3.5 transition hover:-translate-y-0.5 [contain-intrinsic-size:auto_88px] [content-visibility:auto] ${
+      isCur ? 'border-fg/55 bg-fg/[0.1]' : 'border-fg/[0.07] bg-fg/[0.045] hover:border-fg/18 hover:bg-fg/[0.09]'
+    }`}
+  >
+    {/* Dark rectangular logo box (`lg-logo`) */}
+    <div className="flex h-[56px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[#0e0e11] p-1.5">
+      {ch.logo ? (
+        <img src={resizedImageUrl(ch.logo, 160)} alt={ch.name} loading="lazy" className="h-full w-full object-contain" />
+      ) : (
+        <span className="text-[20px] font-bold text-white/50">{ch.name.charAt(0).toUpperCase()}</span>
+      )}
+    </div>
+
+    <div className="min-w-0 flex-1 pr-6">
+      <div className="line-clamp-2 text-[14.5px] leading-tight font-semibold text-fg">{ch.name}</div>
+      <div className="mt-1 flex items-center gap-2 text-[12px]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-[#ff4d4f] shadow-[0_0_0_2.5px_rgba(255,77,79,0.2)]" />
+          <span className={isCur ? 'font-semibold text-fg' : 'text-fg/55 light:text-muted'}>
+            {isCur ? 'Viendo ahora' : 'En vivo'}
+          </span>
+        </span>
+      </div>
+      {nowTitle && <div className="mt-0.5 truncate text-[11.5px] text-fg/70">{nowTitle}</div>}
+    </div>
+
+    {/* Hover Favorite star */}
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggleFavorite(ch.url);
+      }}
+      title="Favorito"
+      className={`absolute top-1/2 right-2.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-fg/10 transition hover:bg-fg/25 cursor-pointer ${
+        fav ? 'text-[#ffd34d] light:text-[#b45309] opacity-100' : 'text-fg opacity-0 group-hover:opacity-100'
+      }`}
+    >
+      <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
+    </button>
+  </div>
+));
+
+export const LiveTvScreen = React.memo(LiveTvScreenView);
 
 const THUMB_SIZES = {
   xs: 'h-[34px] w-[34px] rounded-[9px] text-[11px] p-1',

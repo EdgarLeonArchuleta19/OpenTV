@@ -159,10 +159,8 @@ class CatalogRepository(
     private companion object {
         const val TTL_MS = 20 * 60_000L
 
-        /** Only the plugins that add catalog rows change a section's content. */
-        fun pluginsKey(plugins: List<InstalledPlugin>): String =
-            plugins.asSequence()
-                .filter { !it.disabled && it.kind == "stremio" && !it.builtin && it.catalogs.isNotEmpty() }
-                .joinToString("|") { it.id + ":" + it.catalogs.size }
+        /** Plugins no longer add rows, so they never change a section's content. */
+        @Suppress("UNUSED_PARAMETER")
+        fun pluginsKey(plugins: List<InstalledPlugin>): String = ""
     }
 }

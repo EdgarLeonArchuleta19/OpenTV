@@ -57,9 +57,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.techpoint.opentv.core.addons.MetaJson
+import com.techpoint.opentv.core.addons.SectionContent
 import com.techpoint.opentv.core.addons.StremioClient
 import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.MediaItem
+import com.techpoint.opentv.service.RustServiceBridge
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.techpoint.opentv.ui.components.OpenTvChip
 import com.techpoint.opentv.ui.components.OpenTvImage
 import com.techpoint.opentv.ui.components.OpenTvPrimaryButton
@@ -67,6 +76,34 @@ import com.techpoint.opentv.ui.components.OpenTvRoundIconButton
 import com.techpoint.opentv.ui.components.PosterCard
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+
+private data class SearchPreset(
+    val id: String,
+    val label: String,
+    val isTime: Boolean,
+    val lists: List<String>,
+    val matchGenres: List<String> = emptyList(),
+)
+
+private val SEARCH_PRESETS = listOf(
+    SearchPreset("t_90", "≤ 90 min", true, listOf("cat:movie:short:90")),
+    SearchPreset("t_120", "≤ 2 h", true, listOf("cat:movie:short:120")),
+    SearchPreset("t_mini", "Miniseries", true, listOf("cat:tv:miniseries")),
+    SearchPreset("g_action", "Acción", false, listOf("cat:movie:genre:28", "cat:tv:genre:10759"), listOf("acción", "action")),
+    SearchPreset("g_comedy", "Comedia", false, listOf("cat:movie:genre:35", "cat:tv:genre:35"), listOf("comedia", "comedy")),
+    SearchPreset("g_drama", "Drama", false, listOf("cat:movie:genre:18", "cat:tv:genre:18"), listOf("drama")),
+    SearchPreset("g_horror", "Terror", false, listOf("cat:movie:genre:27"), listOf("terror", "horror")),
+    SearchPreset("g_scifi", "Ciencia ficción", false, listOf("cat:movie:genre:878", "cat:tv:genre:10765"), listOf("ciencia ficción", "sci-fi", "science fiction")),
+    SearchPreset("g_thriller", "Suspenso", false, listOf("cat:movie:genre:53"), listOf("suspenso", "suspense", "thriller")),
+    SearchPreset("g_anim", "Animación", false, listOf("cat:movie:genre:16"), listOf("animación", "animation")),
+    SearchPreset("g_family", "Familia", false, listOf("cat:movie:genre:10751"), listOf("familia", "family")),
+    SearchPreset("g_anime", "Anime", false, listOf("anime:popular"), listOf("anime")),
+)
+
+private val KIDS_SEARCH_PRESETS = listOf(
+    SearchPreset("k_movies", "Películas", false, listOf("kids-movies")),
+    SearchPreset("k_series", "Series", false, listOf("kids-series")),
+)
 
 /**
  * Exact 1:1 visual replica of OpenTV v1 Search (`docs/screenshots/buscador.jpg`):
@@ -93,18 +130,66 @@ fun SearchScreen(
     var submitted by rememberSaveable { mutableStateOf("") }
     var searchNonce by remember { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var activePresetId by rememberSaveable { mutableStateOf<String?>(null) }
     var listMode by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var presetResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var loadingPreset by remember { mutableStateOf(false) }
+    val presets = remember(kidsOnly) { if (kidsOnly) KIDS_SEARCH_PRESETS else SEARCH_PRESETS }
+    val activePreset = remember(presets, activePresetId) { presets.firstOrNull { it.id == activePresetId } }
+
+    LaunchedEffect(activePreset, submitted) {
+        val p = activePreset
+        if (p == null || (submitted.length >= 2 && !p.isTime && p.matchGenres.isNotEmpty())) {
+            loadingPreset = false
+            if (p == null) presetResults = emptyList()
+            return@LaunchedEffect
+        }
+        loadingPreset = true
+        presetResults = coroutineScope {
+            p.lists.map { list ->
+                async {
+                    runCatching {
+                        val res = RustServiceBridge.callRpc("tmdb", buildJsonObject { put("list", list) })
+                        val isAnime = list.startsWith("anime:")
+                        MetaJson.arr(res["items"]).mapNotNull { el ->
+                            (el as? JsonObject)?.let { SectionContent.kidsTmdbItem(it, p.label, anime = isAnime) }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten().distinctBy { it.id }
+        }
+        loadingPreset = false
+    }
 
     fun submit(text: String) {
         val clean = text.trim()
         if (clean.length < 2) return
+        if (activePreset?.isTime == true) {
+            activePresetId = null
+            presetResults = emptyList()
+        }
         query = clean
         submitted = clean
         searchNonce++
         keyboard?.hide()
         onAddRecent(clean)
+    }
+
+    fun selectPreset(id: String) {
+        if (activePresetId == id) {
+            activePresetId = null
+            presetResults = emptyList()
+            return
+        }
+        val target = presets.firstOrNull { it.id == id }
+        activePresetId = id
+        if (target?.isTime == true && (submitted.isNotEmpty() || query.isNotEmpty())) {
+            query = ""
+            submitted = ""
+            results = emptyList()
+        }
     }
 
     fun changeQuery(text: String) {
@@ -125,12 +210,24 @@ fun SearchScreen(
         loading = false
     }
 
-    val filtered = remember(results, filter) {
+    val showingResults = submitted.length >= 2 || activePreset != null
+    val isBusy = if (submitted.length >= 2) loading else loadingPreset
+
+    val filtered = remember(results, presetResults, filter, activePreset, submitted) {
+        val base = if (submitted.length >= 2) {
+            val p = activePreset
+            if (p != null && !p.isTime && p.matchGenres.isNotEmpty()) {
+                if (p.id == "g_anime") results.filter { it.isAnime || it.type == "anime" }
+                else results.filter { r -> r.genres.any { g -> p.matchGenres.any { n -> g.contains(n, ignoreCase = true) } } }
+            } else results
+        } else {
+            presetResults
+        }
         when (filter) {
-            "movie" -> results.filter { it.type == "movie" }
-            "series" -> results.filter { it.type == "series" }
-            "anime" -> results.filter { it.isAnime }
-            else -> results
+            "movie" -> base.filter { it.type == "movie" }
+            "series" -> base.filter { it.type == "series" }
+            "anime" -> base.filter { it.isAnime }
+            else -> base
         }
     }
 
@@ -138,12 +235,17 @@ fun SearchScreen(
         SearchTvLayout(
             query = query,
             submittedQuery = submitted,
+            showingResults = showingResults,
             onQueryChange = ::changeQuery,
             onSubmit = ::submit,
             results = filtered,
-            loading = loading,
+            loading = isBusy,
             filter = filter,
             onFilterChange = { filter = it },
+            presets = presets.map { it.id to it.label },
+            activePresetId = activePresetId,
+            activePresetLabel = activePreset?.label,
+            onSelectPreset = ::selectPreset,
             kidsOnly = kidsOnly,
             recentSearches = recentSearches,
             onClearRecent = onClearRecent,
@@ -211,11 +313,22 @@ fun SearchScreen(
             )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(presets, key = { it.id }) { p ->
+                OpenTvChip(
+                    label = p.label,
+                    selected = activePresetId == p.id,
+                    onClick = { selectPreset(p.id) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = OpenTvColors.SubtleDivider)
         Spacer(Modifier.height(12.dp))
 
-        if (submitted.length < 2) {
+        if (!showingResults) {
             if (recentSearches.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -252,7 +365,7 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = if (loading && filtered.isEmpty()) "Buscando…" else "${filtered.size} resultados",
+                    text = if (isBusy && filtered.isEmpty()) "Buscando…" else "${filtered.size} resultados" + (activePreset?.let { " · ${it.label}" } ?: ""),
                     style = MaterialTheme.typography.titleMedium,
                     color = OpenTvColors.TextSecondary,
                 )
@@ -285,7 +398,7 @@ fun SearchScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            if (loading && filtered.isEmpty()) {
+            if (isBusy && filtered.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ui.accent.color, strokeWidth = 3.dp)
                 }

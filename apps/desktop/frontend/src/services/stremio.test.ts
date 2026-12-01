@@ -57,7 +57,8 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
   it('fills every Películas row from the TMDB core lists without touching Cinemeta', async () => {
     tmdbMock.mockImplementation(async (list: string) => ({ items: [tmdbItem(1), tmdbItem(2)], list }));
     const rows = await loadCatalogSection('movies', BUILTIN_PLUGINS);
-    expect(rows.map((r) => r.title)).toEqual([
+    expect(rows).toHaveLength(9);
+    expect(rows.slice(0, 7).map((r) => r.title)).toEqual([
       'Tendencias de la semana',
       'Popular · Películas',
       'Acción',
@@ -66,7 +67,7 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
       'Comedia',
       'Drama',
     ]);
-    expect(tmdbMock.mock.calls.map((c) => c[0])).toEqual([
+    expect(tmdbMock.mock.calls.slice(0, 7).map((c) => c[0])).toEqual([
       'cat:movie:trending',
       'cat:movie:popular',
       'cat:movie:genre:28',
@@ -85,7 +86,7 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
     );
     fetchMock.mockImplementation(async () => jsonResponse({ metas: [cinemetaMeta(1, 'series')] }));
     const rows = await loadCatalogSection('series', []);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(8);
     expect(rows[0].items[0]).toMatchObject({ id: 'stremio:tt1000005', type: 'series' });
     expect(rows[1].title).toBe('Popular · Series');
     expect(rows[1].items[0].id).toBe('stremio:tt2000001');
@@ -98,10 +99,10 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
     tmdbMock.mockResolvedValue({ unavailable: true, items: [] });
     fetchMock.mockImplementation(async () => jsonResponse({ metas: [cinemetaMeta(1)] }));
     const rows = await loadCatalogSection('home', []);
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(9);
     tmdbMock.mockClear();
     const movies = await loadCatalogSection('movies', []);
-    expect(movies).toHaveLength(7);
+    expect(movies).toHaveLength(9);
     expect(tmdbMock).not.toHaveBeenCalled();
   });
 
@@ -112,7 +113,14 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
       return { items: [tmdbItem(7, 'tv'), tmdbItem(8, 'movie')] };
     });
     const rows = await loadCatalogSection('anime', []);
-    expect(rows.map((r) => r.title)).toEqual(['Tendencias de la temporada', 'En emisión', 'Más populares', 'Mejor valorados', 'Películas de anime']);
+    expect(rows).toHaveLength(7);
+    expect(rows.slice(0, 4).map((r) => r.title)).toEqual([
+      'Tendencias de la temporada',
+      'En emisión',
+      'Más populares',
+      'Mejor valorados',
+    ]);
+    expect(rows[6].title).toBe('Películas de anime');
     expect(rows[0].items[0]).toMatchObject({ id: 'stremio:kitsu:50021', type: 'anime' });
     expect(rows[1].items[0]).toMatchObject({ id: 'stremio:tt1000007', type: 'anime', isAnime: true });
     expect(rows[1].items[1]).toMatchObject({ id: 'stremio:tt1000008', type: 'movie', isAnime: true });
@@ -190,11 +198,49 @@ describe('loadTitleDetail', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://v3-cinemeta.strem.io/meta/series/tt0903747.json');
   });
 
-  it('keeps the Anime Kitsu path for kitsu: ids', async () => {
+  it('keeps the Anime Kitsu path for kitsu: ids and still populates anime-only related', async () => {
+    tmdbMock.mockImplementation(async (list: string) =>
+      list === 'anime:popular'
+        ? {
+            items: [
+              { imdbId: 'tt2222222', kind: 'tv', title: 'Frieren', poster: 'p.jpg' },
+              { imdbId: 'tt3333333', kind: 'tv', title: 'Dungeon Meshi', poster: 'p2.jpg' },
+            ],
+          }
+        : {},
+    );
     fetchMock.mockImplementation(async () => jsonResponse({ meta: { name: 'Frieren', videos: [] } }));
-    await loadTitleDetail({ ...series, id: 'stremio:kitsu:46474', type: 'anime', isAnime: true });
+    const d = await loadTitleDetail({ ...series, id: 'stremio:kitsu:46474', type: 'anime', isAnime: true });
     expect(tmdbMock.mock.calls.some((c) => String(c[0]).startsWith('detail:'))).toBe(false);
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://anime-kitsu.strem.fun/meta/anime/kitsu%3A46474.json');
+    expect(d.related.map((r) => r.title)).toEqual(['Dungeon Meshi']);
+    expect(d.related.every((r) => r.isAnime)).toBe(true);
+  });
+
+  it('fills anime related from anime:popular when TMDB detail returns an empty related list', async () => {
+    tmdbMock.mockImplementation(async (list: string) => {
+      if (list === 'detail:tt9999999') {
+        return {
+          tmdbId: 999,
+          item: { kind: 'tv', title: 'Solo Leveling', genres: ['Animación'] },
+          seasons: [1],
+          related: [],
+        };
+      }
+      if (list === 'episodes:999:1') return { episodes: [{ season: 1, number: 1, title: 'Ep 1' }] };
+      if (list === 'anime:popular') {
+        return {
+          items: [
+            { imdbId: 'tt9999999', kind: 'tv', title: 'Solo Leveling', poster: 'p.jpg' },
+            { imdbId: 'tt8888888', kind: 'tv', title: 'Jujutsu Kaisen', poster: 'p2.jpg' },
+          ],
+        };
+      }
+      return {};
+    });
+    const d = await loadTitleDetail({ ...series, id: 'stremio:tt9999999', type: 'anime', isAnime: true, genres: [] }, 1);
+    expect(d.related.map((r) => r.id)).toEqual(['stremio:tt8888888']);
+    expect(d.related[0].isAnime).toBe(true);
   });
 });
 

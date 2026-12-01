@@ -70,12 +70,17 @@ internal fun SearchTvLayout(
     query: String,
     /** Last searched text (results show only after "Buscar"). */
     submittedQuery: String,
+    showingResults: Boolean = submittedQuery.length >= 2,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     results: List<MediaItem>,
     loading: Boolean,
     filter: String,
     onFilterChange: (String) -> Unit,
+    presets: List<Pair<String, String>> = emptyList(),
+    activePresetId: String? = null,
+    activePresetLabel: String? = null,
+    onSelectPreset: (String) -> Unit = {},
     kidsOnly: Boolean,
     recentSearches: List<String>,
     onClearRecent: () -> Unit,
@@ -152,9 +157,24 @@ internal fun SearchTvLayout(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(start = 28.dp, end = 48.dp, top = 40.dp),
+                .padding(start = 28.dp, end = 48.dp, top = 34.dp),
         ) {
-            if (submittedQuery.length < 2) {
+            if (presets.isNotEmpty()) {
+                com.techpoint.opentv.ui.components.TvCenteredRowScope {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(presets, key = { it.first }) { (id, label) ->
+                            TvPill(
+                                label = label,
+                                selected = activePresetId == id,
+                                onClick = { onSelectPreset(id) },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            if (!showingResults) {
                 if (recentSearches.isNotEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -190,7 +210,11 @@ internal fun SearchTvLayout(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (loading && results.isEmpty()) "Buscando…" else "${results.size} resultados",
+                        text = if (loading && results.isEmpty()) {
+                            "Buscando…"
+                        } else {
+                            "${results.size} resultados" + (activePresetLabel?.let { " · $it" } ?: "")
+                        },
                         color = OpenTvColors.TextSecondary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -220,7 +244,11 @@ internal fun SearchTvLayout(
                         CircularProgressIndicator(color = ui.accent.color, strokeWidth = 3.dp)
                     }
                     results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Sin resultados para \"$submittedQuery\"", color = OpenTvColors.TextMuted, fontSize = 14.sp)
+                        Text(
+                            if (submittedQuery.length >= 2) "Sin resultados para \"$submittedQuery\"" else "Sin resultados para este filtro",
+                            color = OpenTvColors.TextMuted,
+                            fontSize = 14.sp,
+                        )
                     }
                     else -> LazyVerticalGrid(
                         columns = GridCells.Fixed(4),

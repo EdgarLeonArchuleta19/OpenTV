@@ -2,6 +2,7 @@ package com.techpoint.opentv.core.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Immutable
 @Serializable
@@ -42,6 +43,20 @@ data class Episode(
     val runtimeMin: Int = 0,
 )
 
+/** Shown under an episode with no synopsis in any source (same text as the PC app). */
+const val EPISODE_NO_OVERVIEW = "Sin descripción disponible por ahora."
+
+/** Visible episode title: its own, or "Episodio N" when the sources gave none. */
+val Episode.displayTitle: String
+    get() = title.trim().ifEmpty { if (number > 0) "Episodio $number" else "Episodio" }
+
+val Episode.hasOverview: Boolean
+    get() = overview.isNotBlank()
+
+/** Visible synopsis, or a neutral placeholder. */
+val Episode.displayOverview: String
+    get() = overview.trim().ifEmpty { EPISODE_NO_OVERVIEW }
+
 @Immutable
 @Serializable
 data class TitleDetail(
@@ -76,6 +91,8 @@ data class StreamSource(
     val isOriginal: Boolean = true,
     val isMulti: Boolean = false,
     val hasSubsEs: Boolean = false,
+    /** Subtitle languages the release name announces ("latino" | "es" | "en" | "multi"). */
+    val subLangs: List<String> = emptyList(),
     val isCam: Boolean = false,
     val isHevc: Boolean = false,
     val isTenBit: Boolean = false,
@@ -112,7 +129,7 @@ data class InstalledPlugin(
     val name: String,
     val url: String,
     val baseUrl: String = "",
-    val kind: String = "stremio", // "stremio" | "kino-js"
+    val kind: String = "stremio", // "stremio" | "kino-js" | "live-web"
     val description: String = "",
     val logo: String = "",
     val version: String = "",
@@ -123,6 +140,8 @@ data class InstalledPlugin(
     val hasStream: Boolean = false,
     val hasSubtitles: Boolean = false,
     val hasMeta: Boolean = false,
+    /** Plugin provides current live broadcasts (`kino-plugin.json` `live`, or pasted web page). */
+    val hasLive: Boolean = false,
     val types: List<String> = emptyList(),
     val idPrefixes: List<String> = emptyList(),
     val catalogs: List<PluginCatalogDef> = emptyList(),
@@ -167,6 +186,8 @@ data class LiveChannel(
     val playlistId: String = "",
     /** The playlist was allowed on the home network: its guide may be too. */
     val allowLan: Boolean = false,
+    /** Headers the stream needs (Referer, Origin, User-Agent...); proxied by the core. */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 @Immutable
@@ -216,6 +237,12 @@ data class WatchProgress(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAt: Long = 0L,
+    /** Episode after this one, saved with the progress so "Seguir viendo" can offer it. */
+    val nextSeason: Int = 0,
+    val nextEpisode: Int = 0,
+    val nextEpisodeTitle: String = "",
+    /** Display only: a "Seguir viendo" card for the episode after a finished one. */
+    val upNext: Boolean = false,
 ) {
     val progress: Float get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val isFinished: Boolean get() = durationMs > 60_000L && progress >= 0.92f
@@ -223,13 +250,27 @@ data class WatchProgress(
 
 /**
  * "Seguir viendo" rows: one card per title, the episode watched most recently.
- * Older episodes stay in the history (Detail resume) but never show as extra cards,
- * and a finished last episode hides the title instead of surfacing an older one.
+ * Older episodes stay in the history (Detail resume) but never show as extra cards.
+ * When that episode was finished the card offers the next one ("Siguiente", from 0);
+ * after the last episode (or a movie) the title leaves the row. Same as PC.
  */
 fun List<WatchProgress>.continueWatchingRow(): List<WatchProgress> =
     sortedByDescending { it.updatedAt }
         .distinctBy { it.itemId }
-        .filter { !it.isFinished }
+        .mapNotNull { e ->
+            when {
+                !e.isFinished -> e
+                e.nextSeason > 0 && e.nextEpisode > 0 -> e.copy(
+                    season = e.nextSeason,
+                    episode = e.nextEpisode,
+                    episodeTitle = e.nextEpisodeTitle,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    upNext = true,
+                )
+                else -> null
+            }
+        }
 
 @Immutable
 @Serializable
@@ -242,6 +283,8 @@ data class SourcePrefs(
     val maxEpisodeGb: Double = 0.0,
     val autoPlay: Boolean = true,
     val subsFrom: String = "file", // "file" | "addons" | "fileOnly" | "addonsOnly"
+    /** Runtime only, never saved: rank for an anime title (see `SourceRanker.forTitle`). */
+    @Transient val anime: Boolean = false,
 )
 
 @Immutable
@@ -258,6 +301,8 @@ data class AppearancePrefs(
 @Immutable
 @Serializable
 data class SubtitleStylePrefs(
+    /** Look: "cine" (default, shadow without box), "clasico" (box), "contorno", "amarillo". */
+    val preset: String = "cine",
     val sizeSp: Float = 20f,
     val textColorHex: Long = 0xFFFFFFFF,
     val bgAlpha: Float = 0.65f,
@@ -274,6 +319,7 @@ data class PlaybackPrefs(
     val autoNextEpisode: Boolean = true,
     // Skip the opening automatically when real timestamps exist (AniSkip / IntroDB). Off by default.
     val autoSkipIntro: Boolean = false,
+    val nightMode: Boolean = false,
     val autoFrameRate: Boolean = true,
     val passthroughAudio: Boolean = true,
     val subtitleStyle: SubtitleStylePrefs = SubtitleStylePrefs(),
