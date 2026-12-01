@@ -81,7 +81,7 @@ function defaultState(): PersistedState {
       preferredSubLang: 'es',
       subtitleStyle: {
         preset: 'cine',
-        sizePx: 28,
+        sizePx: 36,
         color: '#ffffff',
         bgAlpha: 0.65,
         delayMs: 0,

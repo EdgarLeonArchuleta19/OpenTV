@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronLeft,
-  ChevronRight,
-  Clock,
   Download,
   FileText,
   Film,
@@ -602,57 +600,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ))}
               </div>
 
-              {/* Quick Actions (`acc-actions`) */}
-              <div className="space-y-3.5">
-                <div className="text-[12.5px] font-semibold tracking-[0.14em] text-fg/45 light:text-muted uppercase">
-                  Accesos rápidos
-                </div>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  {[
-                    {
-                      icon: <Bookmark className="h-5 w-5" />,
-                      title: 'Mi lista',
-                      sub: 'Películas y series que guardaste',
-                      run: () => {
-                        setListTab('mylist');
-                        setSection('mylist');
-                      },
-                    },
-                    {
-                      icon: <Clock className="h-5 w-5" />,
-                      title: 'Historial',
-                      sub: 'Sigue donde lo dejaste',
-                      run: () => {
-                        setListTab('history');
-                        setSection('mylist');
-                      },
-                    },
-                    {
-                      icon: <Sliders className="h-5 w-5" />,
-                      title: 'Ajustes',
-                      sub: 'Apariencia y reproducción',
-                      run: () => setSection('prefs'),
-                    },
-                  ].map((a) => (
-                    <button
-                      key={a.title}
-                      type="button"
-                      onClick={a.run}
-                      className="flex items-center gap-4 rounded-[18px] border border-fg/[0.08] bg-fg/[0.05] p-5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:-translate-y-0.5 hover:border-fg/20 hover:bg-fg/[0.1] cursor-pointer"
-                    >
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-fg/10 text-fg">
-                        {a.icon}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[16.5px] font-semibold text-fg">{a.title}</div>
-                        <div className="mt-0.5 truncate text-[12.5px] text-fg/50 light:text-muted">{a.sub}</div>
-                      </div>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-fg/40 light:text-muted" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {/* Bloqueo y modo Kids (same block as the TV app's "Mi cuenta") */}
               <SettingGroup title="Bloqueo y modo Kids">
                 <SettingRow
@@ -1037,7 +984,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         options={SUBTITLE_SIZES.map((sz) => sz.label)}
                         value={subtitleSizeIndex(playback.subtitleStyle.sizePx)}
                         onChange={(i) => {
-                          const px = SUBTITLE_SIZES[i]?.px ?? 22;
+                          const px = SUBTITLE_SIZES[i]?.px ?? 36;
                           onUpdatePlayback((c) => ({ ...c, subtitleStyle: { ...c.subtitleStyle, sizePx: px } }));
                         }}
                       />
@@ -1336,93 +1283,64 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           )}
 
-          {/* ======================== AYUDA (`sd-plain`) ======================== */}
+          {/* ======================== AYUDA (minimalista) ======================== */}
           {section === 'help' && (
-            <div className="space-y-2">
-              <h1 className="mb-4 font-display text-[34px] font-semibold tracking-[-0.02em] text-fg">Ayuda</h1>
+            <div className="space-y-6">
+              <h1 className="font-display text-[36px] font-semibold tracking-[-0.02em] text-fg">Ayuda</h1>
 
-              <div className="border-b border-fg/[0.08] py-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-[18px] font-semibold text-fg">Diagnóstico del sistema</div>
-                    <p className="mt-1 text-[14px] text-fg/60">
-                      Comprueba el estado del núcleo Rust, el motor FFmpeg, el espacio libre y la velocidad de respuesta
-                      de tus fuentes activas.
-                    </p>
-                  </div>
+              <SettingGroup title="Herramientas">
+                <SettingRow label="Diagnóstico">
                   <button
                     type="button"
                     disabled={runningDiag}
                     onClick={() => void runSystemDiagnostics()}
                     style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13.5px] font-bold cursor-pointer disabled:opacity-60"
+                    className="inline-flex h-10 items-center gap-2 rounded-xl px-4.5 text-[14.5px] font-bold cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`h-4 w-4 ${runningDiag ? 'animate-spin' : ''}`} />
-                    <span>{runningDiag ? 'Analizando…' : 'Ejecutar diagnóstico'}</span>
+                    <span>{runningDiag ? 'Analizando…' : 'Ejecutar'}</span>
                   </button>
-                </div>
-
-                {diagRows && (
-                  <div className="mt-4 divide-y divide-fg/[0.07] overflow-hidden rounded-[16px] border border-fg/[0.08] bg-fg/[0.035]">
-                    {diagRows.map((r) => (
-                      <div key={r.label} className="flex items-center justify-between gap-4 px-5 py-3 text-[13.5px]">
-                        <span className="font-medium text-fg/85">{r.label}</span>
-                        <span className={`font-semibold tabular-nums ${r.ok ? 'text-[#7ee2a8] light:text-[#15803d]' : 'text-[#ff7377] light:text-[#c62828]'}`}>
-                          {r.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="border-b border-fg/[0.08] py-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-[18px] font-semibold text-fg">Almacenamiento</div>
-                    <p className="mt-1 text-[14px] text-fg/60">
-                      Borrar caché libera espacio: imágenes y catálogos guardados se vuelven a descargar. No borra
-                      perfiles, listas ni descargas.
-                    </p>
-                  </div>
+                </SettingRow>
+                {diagRows &&
+                  diagRows.map((r) => (
+                    <div key={r.label} className="flex items-center justify-between gap-4 px-6 py-3.5 text-[15px]">
+                      <span className="text-fg/85">{r.label}</span>
+                      <span className={`font-semibold tabular-nums ${r.ok ? 'text-[#7ee2a8] light:text-[#15803d]' : 'text-[#ff7377] light:text-[#c62828]'}`}>
+                        {r.value}
+                      </span>
+                    </div>
+                  ))}
+                <SettingRow label="Caché">
                   <button
                     type="button"
                     disabled={clearingCache}
                     onClick={() => void handleClearCache()}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-fg/14 bg-fg/[0.07] px-4 text-[13.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer disabled:opacity-60"
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-fg/14 bg-fg/[0.07] px-4.5 text-[14.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer disabled:opacity-60"
                   >
                     <Trash2 className="h-4 w-4" />
                     <span>{clearingCache ? 'Borrando…' : 'Borrar caché'}</span>
                   </button>
+                </SettingRow>
+                <SettingRow label="Registro">
+                  <button
+                    type="button"
+                    onClick={() => void desktopApi.openLogs()}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-fg/14 bg-fg/[0.07] px-4.5 text-[14.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>Abrir registro</span>
+                  </button>
+                </SettingRow>
+              </SettingGroup>
+
+              <div className="pt-1">
+                <div className="mb-4 text-[13.5px] font-bold tracking-[0.09em] text-fg/50 light:text-muted uppercase">
+                  Atajos de teclado
                 </div>
-              </div>
-
-              <div className="border-b border-fg/[0.08] py-5">
-                <div className="text-[18px] font-semibold text-fg">Registro de errores</div>
-                <p className="mt-1 text-[14px] text-fg/60">
-                  La app anota en un archivo los errores y cierres inesperados (no se envía nada). Si algo falla, abre
-                  la carpeta y adjunta{' '}
-                  <code className="rounded bg-fg/[0.07] px-1.5 py-0.5 font-mono text-[12px] text-fg/75">
-                    opentv.log
-                  </code>
-                  .
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void desktopApi.openLogs()}
-                  className="mt-3.5 inline-flex h-10 items-center gap-2 rounded-xl border border-fg/14 bg-fg/[0.07] px-4 text-[13.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>Abrir carpeta del registro</span>
-                </button>
-              </div>
-
-              <div className="pt-5">
-                <div className="mb-4 text-[18px] font-semibold text-fg">Atajos de teclado</div>
                 <div className="grid grid-cols-1 gap-x-10 gap-y-3 md:grid-cols-2">
                   {DESKTOP_SHORTCUTS.map(([key, desc]) => (
-                    <div key={key} className="flex items-center gap-3.5 text-[14.5px] text-fg/75">
-                      <kbd className="min-w-[64px] rounded-[9px] border border-fg/20 border-b-[3px] bg-fg/[0.06] px-3 py-1 text-center text-[13px] font-semibold text-fg">
+                    <div key={key} className="flex items-center gap-3.5 text-[15.5px] text-fg/80">
+                      <kbd className="min-w-[66px] rounded-[9px] border border-fg/18 bg-fg/[0.06] px-3 py-1.5 text-center text-[14px] font-semibold text-fg">
                         {key}
                       </kbd>
                       <span>{desc}</span>
@@ -1433,60 +1351,61 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           )}
 
-          {/* ======================== ACERCA DE (`sd-plain`) ======================== */}
+          {/* ======================== ACERCA DE (minimalista) ======================== */}
           {section === 'about' && (
-            <div className="space-y-0">
-              <h1 className="mb-6 font-display text-[34px] font-semibold tracking-[-0.02em] text-fg">Acerca de</h1>
+            <div className="space-y-6">
+              <h1 className="font-display text-[36px] font-semibold tracking-[-0.02em] text-fg">Acerca de</h1>
 
-              <div className="flex items-center gap-6 border-b border-fg/[0.08] pb-7">
-                <div className="flex h-20 w-20 items-center justify-center rounded-[22px] border border-fg/10 bg-surface-alt shadow-2xl">
-                  <OpenTvLogo className="h-11 w-11 text-fg" />
+              <div className="flex items-center gap-5 border-b border-fg/[0.08] pb-6">
+                <div className="flex h-18 w-18 items-center justify-center rounded-[20px] border border-fg/10 bg-surface-alt">
+                  <OpenTvLogo className="h-10 w-10 text-fg" />
                 </div>
                 <div>
-                  <div className="font-display text-[34px] leading-none font-bold text-fg">OpenTV</div>
-                  <div className="mt-1.5 text-[15px] text-fg/50 light:text-muted">
-                    Versión {getAppVersion()} · Windows x64 (Tauri v2 + Rust)
-                  </div>
-                  <div className="mt-1 text-[14.5px] text-fg/72">
-                    Películas, series y TV en vivo en un solo lugar.
+                  <div className="font-display text-[36px] leading-none font-bold text-fg">OpenTV</div>
+                  <div className="mt-2 text-[16.5px] text-fg/60 light:text-muted">
+                    Versión {getAppVersion()} · Windows
                   </div>
                 </div>
               </div>
 
-              <div className="border-b border-fg/[0.08] py-6">
-                <div className="text-[18px] font-semibold text-fg">Actualizaciones</div>
-                <p className="mt-1 text-[14px] text-fg/60">
-                  {updateInfo.state === 'available'
-                    ? `Hay una nueva versión disponible: v${updateInfo.available}.`
-                    : updateInfo.state === 'up-to-date'
-                    ? 'Ya tienes la versión más reciente de OpenTV.'
-                    : 'Comprueba si hay una versión más reciente disponible.'}
-                </p>
-                <div className="mt-3.5 flex flex-wrap gap-2.5">
-                  <button
-                    type="button"
-                    disabled={checkingUpdate}
-                    onClick={() => void handleCheckUpdate()}
-                    style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13.5px] font-bold cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw className={`h-4 w-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                    <span>{checkingUpdate ? 'Buscando…' : 'Buscar actualizaciones'}</span>
-                  </button>
-                  {(updateInfo.state === 'available' || updateInfo.state === 'downloading' || updateInfo.state === 'ready') && (
+              <div className="border-b border-fg/[0.08] pb-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[19px] font-semibold text-fg">Actualizaciones</div>
+                    <p className="mt-1 text-[15.5px] text-fg/60 light:text-muted">
+                      {updateInfo.state === 'available'
+                        ? `Nueva versión disponible: v${updateInfo.available}`
+                        : updateInfo.state === 'up-to-date'
+                        ? 'Tienes la versión más reciente'
+                        : 'Buscar nuevas versiones'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
                     <button
                       type="button"
-                      disabled={updateInfo.state === 'downloading'}
-                      onClick={() => void handleDownloadOrInstallUpdate()}
-                      className="inline-flex h-10 items-center rounded-xl border border-[#7ee2a8]/40 bg-[#7ee2a8]/15 px-4 text-[13.5px] font-bold text-[#7ee2a8] light:text-[#15803d] cursor-pointer disabled:opacity-60"
+                      disabled={checkingUpdate}
+                      onClick={() => void handleCheckUpdate()}
+                      style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl px-4.5 text-[14.5px] font-bold cursor-pointer disabled:opacity-60"
                     >
-                      {updateInfo.state === 'ready'
-                        ? `Instalar v${updateInfo.available || ''} ahora`
-                        : updateInfo.state === 'downloading'
-                          ? `Descargando (${updateInfo.progress || 0}%)…`
-                          : `Actualizar a v${updateInfo.available || ''}`}
+                      <RefreshCw className={`h-4 w-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                      <span>{checkingUpdate ? 'Buscando…' : 'Buscar actualizaciones'}</span>
                     </button>
-                  )}
+                    {(updateInfo.state === 'available' || updateInfo.state === 'downloading' || updateInfo.state === 'ready') && (
+                      <button
+                        type="button"
+                        disabled={updateInfo.state === 'downloading'}
+                        onClick={() => void handleDownloadOrInstallUpdate()}
+                        className="inline-flex h-10 items-center rounded-xl border border-[#7ee2a8]/40 bg-[#7ee2a8]/15 px-4.5 text-[14.5px] font-bold text-[#7ee2a8] light:text-[#15803d] cursor-pointer disabled:opacity-60"
+                      >
+                        {updateInfo.state === 'ready'
+                          ? `Instalar v${updateInfo.available || ''}`
+                          : updateInfo.state === 'downloading'
+                            ? `Descargando (${updateInfo.progress || 0}%)…`
+                            : `Actualizar a v${updateInfo.available || ''}`}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {updateInfo.state === 'downloading' && (
                   <div className="mt-3 h-2 w-full max-w-md overflow-hidden rounded-full bg-fg/10">
@@ -1498,26 +1417,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 )}
               </div>
 
-              <div className="border-b border-fg/[0.08] py-6">
-                <div className="text-[18px] font-semibold text-fg">Sin cuentas ni contraseñas</div>
-                <p className="mt-1 text-[14px] text-fg/60">
-                  Tu lista, el historial y tus preferencias se guardan solo en este equipo; no se envían a ningún
-                  servidor.
-                </p>
-              </div>
-
-              <div className="space-y-1.5 pt-6">
-                <div className="text-[16px] font-semibold text-fg">Hecho por TECHPOINT Software™</div>
-                <div className="text-[13px] text-fg/50 light:text-muted">
-                  © 2026 TECHPOINT Software™ · Todos los derechos reservados
-                </div>
-                <div className="text-[13px] text-fg/50 light:text-muted">
-                  Impulsado por Tauri v2, React, Rust (`opentv-core`), `librqbit` y HLS.js (código abierto).
-                </div>
-                <div className="text-[13px] text-fg/50 light:text-muted">
-                  Tendencias con datos de TMDB. Este producto usa la API de TMDB pero no está avalado ni certificado por
-                  TMDB.
-                </div>
+              <div className="space-y-1.5 text-[14.5px] text-fg/55 light:text-muted">
+                <div className="text-[16px] font-semibold text-fg/85">TECHPOINT Software™ · © 2026</div>
+                <div>Datos de catálogo por TMDB (no avalado ni certificado por TMDB).</div>
               </div>
             </div>
           )}

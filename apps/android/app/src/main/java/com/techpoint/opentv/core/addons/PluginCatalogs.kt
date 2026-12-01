@@ -254,19 +254,11 @@ object PluginCatalogs {
         CommunityPlugin(
             id = "animes_es",
             name = "AnimES",
-            url = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/kino-plugin.json",
-            description = "Anime en español latino y subtitulado desde AnimES",
-            category = "directas",
-            kind = "kino-js",
-            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png",
-        ),
-        CommunityPlugin(
-            id = "animes_es_stremio",
-            name = "AnimES (Stremio)",
             url = "https://pigamer37.alwaysdata.net/manifest.json",
-            description = "Anime en español latino y subtitulado con enlaces directos desde AnimES; resuelve IMDb, TMDB, Kitsu, MAL y AniList",
+            description = "Anime en español latino y subtitulado con enlaces directos desde AnimES",
             category = "directas",
             kind = "stremio",
+            logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png",
         ),
         CommunityPlugin(
             id = "area_documental",

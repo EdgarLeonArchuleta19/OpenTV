@@ -305,7 +305,7 @@ data class AppearancePrefs(
 data class SubtitleStylePrefs(
     /** Look: "cine" (default, shadow without box), "clasico" (box), "contorno", "amarillo". */
     val preset: String = "cine",
-    val sizeSp: Float = 20f,
+    val sizeSp: Float = 26f,
     val textColorHex: Long = 0xFFFFFFFF,
     val bgAlpha: Float = 0.65f,
     val delayMs: Long = 0L,

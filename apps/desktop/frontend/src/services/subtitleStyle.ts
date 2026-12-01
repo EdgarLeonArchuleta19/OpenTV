@@ -10,15 +10,15 @@ export const SUBTITLE_PRESETS: Array<{ id: SubtitlePreset; label: string; hint: 
   { id: 'amarillo', label: 'Amarillo', hint: 'Letra amarilla con sombra, como en DVD' },
 ];
 
-/** Sizes offered in Settings and in the player (px at a 1080p-tall reference). */
+/** Sizes offered in Settings and in the player (px at a 720p-tall reference, scaling up in fullscreen). */
 export const SUBTITLE_SIZES: Array<{ px: number; label: string }> = [
-  { px: 22, label: 'Pequeño' },
-  { px: 28, label: 'Normal' },
-  { px: 36, label: 'Grande' },
+  { px: 28, label: 'Pequeño' },
+  { px: 36, label: 'Normal' },
+  { px: 46, label: 'Grande' },
 ];
 
 export function subtitleSizeIndex(px: number): number {
-  return px <= 24 ? 0 : px >= 32 ? 2 : 1;
+  return px <= 31 ? 0 : px >= 41 ? 2 : 1;
 }
 
 export function subtitlePresetOf(prefs: Pick<SubtitleStylePrefs, 'preset'>): SubtitlePreset {
@@ -37,10 +37,10 @@ const CINEMA_SHADOW =
  * cinema subtitle instead of a fixed small caption. `preview` uses fixed pixels for samples.
  */
 export function subtitleTextStyle(prefs: SubtitleStylePrefs, preview = false): CSSProperties {
-  const px = prefs.sizePx || 28;
+  const px = prefs.sizePx || 36;
   const base: CSSProperties = {
     fontFamily: FONT_STACK,
-    fontSize: preview ? `${Math.round(px * 0.85)}px` : `clamp(${px}px, ${(px * 0.142).toFixed(2)}vh, ${px * 2.4}px)`,
+    fontSize: preview ? `${Math.round(px * 0.72)}px` : `clamp(${px}px, ${(px * 0.142).toFixed(2)}vh, ${px * 2.4}px)`,
     lineHeight: 1.28,
     letterSpacing: '0.005em',
     whiteSpace: 'pre-line',

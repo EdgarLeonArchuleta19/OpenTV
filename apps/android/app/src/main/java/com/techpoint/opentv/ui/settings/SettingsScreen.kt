@@ -259,7 +259,10 @@ fun SettingsScreen(
             updateAvailable = false
             updateReady = false
             try {
-                val res = RustServiceBridge.callRpc("appUpdate", buildJsonObject { put("action", "check") })
+                val res = RustServiceBridge.callRpc("appUpdate", buildJsonObject {
+                    put("action", "check")
+                    put("force", true)
+                })
                 val state = (res["state"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val ver = (
                     (res["latest"] as? JsonPrimitive)?.contentOrNull
@@ -595,42 +598,6 @@ private fun SettingsDetailPanel(
                     AccountStat(nSeen, if (nSeen == 1) "Visto recientemente" else "Vistos recientemente", Modifier.weight(1f))
                 }
             }
-            item(key = "quick") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SetSectionLabel("Accesos rápidos")
-                    val cards: @Composable (Modifier) -> Unit = { m ->
-                        QuickActionCard(
-                            icon = Icons.Rounded.Bookmark,
-                            title = "Mi lista",
-                            sub = "Películas y series que guardaste",
-                            onClick = { onListTab("mylist"); onOpenSection("history") },
-                            modifier = m,
-                        )
-                        QuickActionCard(
-                            icon = Icons.Rounded.History,
-                            title = "Historial",
-                            sub = "Sigue donde lo dejaste",
-                            onClick = { onListTab("history"); onOpenSection("history") },
-                            modifier = m,
-                        )
-                        QuickActionCard(
-                            icon = Icons.Rounded.Tune,
-                            title = "Ajustes",
-                            sub = "Apariencia y reproducción",
-                            onClick = { onOpenSection("playback") },
-                            modifier = m,
-                        )
-                    }
-                    if (ui.isTv) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth().leftExitGroup(),
-                        ) { cards(Modifier.weight(1f)) }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { cards(Modifier.fillMaxWidth()) }
-                    }
-                }
-            }
             if (ui.isTv) {
                 item(key = "parental") { ParentalGroup(appState, onSaveParental, onShowToast) }
             }
@@ -912,11 +879,11 @@ private fun SettingsDetailPanel(
                                     },
                                 )
                             }
-                            val sizes = listOf(16f, 20f, 25f, 30f)
+                            val sizes = listOf(20f, 26f, 34f)
                             SetRow("Tamaño") {
                                 SetSeg(
-                                    options = listOf("Pequeño", "Normal", "Grande", "Extra"),
-                                    selected = sizes.indexOf(sub.sizeSp),
+                                    options = listOf("Pequeño", "Normal", "Grande"),
+                                    selected = sizes.indices.minByOrNull { kotlin.math.abs(sizes[it] - sub.sizeSp) } ?: 1,
                                     onSelect = { i -> onUpdatePlayback { p -> p.copy(subtitleStyle = p.subtitleStyle.copy(sizeSp = sizes[i])) } },
                                 )
                             }
@@ -934,7 +901,7 @@ private fun SettingsDetailPanel(
                                 modifier = androidx.compose.ui.Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .height(96.dp)
+                                    .height(104.dp)
                                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
                                     .background(
                                         androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -946,7 +913,7 @@ private fun SettingsDetailPanel(
                                 com.techpoint.opentv.ui.player.SubtitleText(
                                     text = "Así se verán los subtítulos",
                                     style = sub,
-                                    sizeSp = sub.sizeSp.coerceAtMost(22f),
+                                    sizeSp = (sub.sizeSp * 0.75f).coerceIn(14f, 28f),
                                 )
                             }
                         }
@@ -1090,37 +1057,34 @@ private fun SettingsDetailPanel(
 
             LazyColumn(verticalArrangement = gap, contentPadding = pad, modifier = Modifier.fillMaxSize()) {
                 item(key = "title") { SetPanelTitle("Ayuda") }
-                item(key = "diag") {
-                    SetGroup("Diagnóstico del sistema") {
+                item(key = "tools") {
+                    SetGroup("Herramientas") {
                         SetRow(
-                            name = "Comprobar núcleo, almacenamiento y velocidad de fuentes",
+                            name = "Diagnóstico",
                             divider = false,
                         ) {
                             SetButton(
-                                text = if (runningDiag) "Analizando…" else "Ejecutar diagnóstico",
+                                text = if (runningDiag) "Analizando…" else "Ejecutar",
                                 onClick = { runDiagnostics() },
                                 primary = true,
                                 enabled = !runningDiag,
+                                height = 36.dp,
+                                fontSize = 12.5f,
                             )
                         }
                         diagRows.forEach { (label, value) ->
                             SetRow(name = label) {
-                                Text(value, color = SetColors.Text70, fontSize = tsp(10f))
+                                Text(value, color = SetColors.Text70, fontSize = tsp(12.5f))
                             }
                         }
-                    }
-                }
-                if (onClearCache != null) {
-                    item(key = "cache") {
-                        SetGroup("Almacenamiento") {
-                            SetRow(
-                                name = "Borrar caché",
-                                divider = false,
-                            ) {
+                        if (onClearCache != null) {
+                            SetRow(name = "Caché") {
                                 SetButton(
-                                    "Borrar",
+                                    "Borrar caché",
                                     { onClearCache(); onShowToast("Caché borrada") },
                                     icon = Icons.Rounded.Delete,
+                                    height = 36.dp,
+                                    fontSize = 12.5f,
                                 )
                             }
                         }
@@ -1129,17 +1093,17 @@ private fun SettingsDetailPanel(
             }
         }
 
-        // PC "Acerca de": app header, Actualizaciones, privacy note and credits.
+        // Minimalist "Acerca de": version + updates + brief attribution.
         "about" -> LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
             item(key = "title") { SetPanelTitle("Acerca de", Modifier.padding(bottom = 16.dp)) }
             item(key = "app") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .bottomDivider()
-                        .padding(bottom = 18.dp),
+                        .padding(bottom = 16.dp),
                 ) {
                     val tile = RoundedCornerShape(16.dp)
                     Box(
@@ -1154,33 +1118,32 @@ private fun SettingsDetailPanel(
                             painter = painterResource(id = R.drawable.ic_opentv_logo),
                             colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(OpenTvColors.Content),
                             contentDescription = "OpenTV",
-                            modifier = Modifier.size(31.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("OpenTV", color = SetColors.Text, fontSize = tsp(25f), fontWeight = FontWeight.Bold, lineHeight = tsp(27f))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("OpenTV", color = SetColors.Text, fontSize = tsp(28f), fontWeight = FontWeight.Bold, lineHeight = tsp(30f))
                         Text(
-                            "Versión ${BuildConfig.VERSION_NAME} · ${if (ui.isTv) "Android TV y Fire TV" else "Android"} (Kotlin + Rust)",
+                            "Versión ${BuildConfig.VERSION_NAME} · ${if (ui.isTv) "Android TV / Fire TV" else "Android"}",
                             color = SetColors.Text50,
-                            fontSize = tsp(11f),
+                            fontSize = tsp(13.5f),
                         )
-                        Text("Películas, series y TV en vivo en un solo lugar.", color = OpenTvColors.fg(0.722f), fontSize = tsp(10.5f))
                     }
                 }
             }
             item(key = "update") {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .bottomDivider()
                         .padding(vertical = 16.dp),
                 ) {
-                    Text("Actualizaciones", color = SetColors.Text, fontSize = tsp(13.5f), fontWeight = FontWeight.SemiBold)
-                    Text(updateInfo, color = OpenTvColors.fg(0.6f), fontSize = tsp(10.5f))
+                    Text("Actualizaciones", color = SetColors.Text, fontSize = tsp(16f), fontWeight = FontWeight.SemiBold)
+                    Text(updateInfo, color = OpenTvColors.fg(0.65f), fontSize = tsp(13f))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 8.dp).leftExitGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 10.dp).leftExitGroup(),
                     ) {
                         SetButton(
                             text = if (updateChecking) "Buscando…" else "Buscar actualizaciones",
@@ -1188,13 +1151,13 @@ private fun SettingsDetailPanel(
                             primary = true,
                             icon = Icons.Rounded.Refresh,
                             enabled = !updateChecking,
-                            height = 31.dp,
-                            fontSize = 10.5f,
+                            height = 36.dp,
+                            fontSize = 12.5f,
                         )
                         if (updateAvailable || updateReady || updateProgress >= 0) {
                             UpdateGreenButton(
                                 text = when {
-                                    updateReady -> "Instalar v$updateVersion ahora"
+                                    updateReady -> "Instalar v$updateVersion"
                                     updateProgress >= 0 -> "Descargando ($updateProgress %)…"
                                     else -> "Actualizar a v$updateVersion"
                                 },
@@ -1218,37 +1181,13 @@ private fun SettingsDetailPanel(
                     }
                 }
             }
-            item(key = "privacy") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bottomDivider()
-                        .padding(vertical = 16.dp),
-                ) {
-                    Text("Sin cuentas ni contraseñas", color = SetColors.Text, fontSize = tsp(13.5f), fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Tu lista, el historial y tus preferencias se guardan solo en este aparato; no se envían a ningún servidor.",
-                        color = OpenTvColors.fg(0.6f),
-                        fontSize = tsp(10.5f),
-                        lineHeight = tsp(14f),
-                    )
-                }
-            }
             item(key = "credits") {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 16.dp)) {
-                    Text("Hecho por TECHPOINT Software™", color = SetColors.Text, fontSize = tsp(12f), fontWeight = FontWeight.SemiBold)
-                    val small = tsp(9.75f)
-                    Text("© 2026 TECHPOINT Software™ · Todos los derechos reservados", color = SetColors.Text50, fontSize = small)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 16.dp)) {
+                    Text("TECHPOINT Software™ · © 2026", color = SetColors.Text, fontSize = tsp(13.5f), fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Impulsado por Kotlin, Jetpack Compose, Media3 ExoPlayer, Rust (opentv-core) y librqbit (código abierto).",
+                        "Datos de catálogo por TMDB (no avalado ni certificado por TMDB).",
                         color = SetColors.Text50,
-                        fontSize = small,
-                    )
-                    Text(
-                        "Tendencias con datos de TMDB. Este producto usa la API de TMDB pero no está avalado ni certificado por TMDB.",
-                        color = SetColors.Text50,
-                        fontSize = small,
+                        fontSize = tsp(12f),
                     )
                 }
             }

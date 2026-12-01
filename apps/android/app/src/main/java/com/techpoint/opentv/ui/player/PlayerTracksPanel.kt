@@ -64,7 +64,7 @@ import com.techpoint.opentv.ui.theme.OpenTvColors
 import kotlinx.coroutines.delay
 
 /** Subtitle sizes offered in the player (same steps as the Detail language dialog). */
-private val SUBTITLE_SIZES = listOf(16f to "Pequeño", 20f to "Normal", 25f to "Grande")
+private val SUBTITLE_SIZES = listOf(20f to "Pequeño", 26f to "Normal", 34f to "Grande")
 private val SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f)
 private const val MAX_EXTERNAL_SUBS = 32
 
