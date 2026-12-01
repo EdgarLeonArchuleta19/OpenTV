@@ -477,7 +477,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setUpdateInfo(st);
   };
 
-  const historyAsItems: MediaItem[] = watchProgress.map((w) => ({
+  // Keep only the latest watched entry per title (so a series appears once with its last episode).
+  const latestHistory: WatchProgress[] = (() => {
+    const seen = new Set<string>();
+    const out: WatchProgress[] = [];
+    const sorted = watchProgress.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    for (const w of sorted) {
+      if (!w.itemId || seen.has(w.itemId)) continue;
+      seen.add(w.itemId);
+      out.push(w);
+    }
+    return out;
+  })();
+
+  const historyAsItems: MediaItem[] = latestHistory.map((w) => ({
     id: w.itemId,
     type: w.type,
     title: w.title,
@@ -577,7 +590,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {[
                   [myList.length, myList.length === 1 ? 'Título en Mi lista' : 'Títulos en Mi lista'],
                   [favorites.length, favorites.length === 1 ? 'Favorito' : 'Favoritos'],
-                  [watchProgress.length, watchProgress.length === 1 ? 'Visto recientemente' : 'Vistos recientemente'],
+                  [latestHistory.length, latestHistory.length === 1 ? 'Visto recientemente' : 'Vistos recientemente'],
                 ].map(([num, lbl]) => (
                   <div
                     key={String(lbl)}
@@ -731,7 +744,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <div className="inline-flex gap-1 rounded-[14px] bg-fg/[0.06] p-1">
                   {(
                     [
-                      ['history', `Historial (${watchProgress.length})`],
+                      ['history', `Historial (${latestHistory.length})`],
                       ['mylist', `Mi lista (${myList.length})`],
                       ['favs', `Favoritos (${favorites.length})`],
                     ] as const
@@ -956,6 +969,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         options={['No', 'Sí']}
                         value={playback.autoSkipIntro ? 1 : 0}
                         onChange={(i) => onUpdatePlayback((c) => ({ ...c, autoSkipIntro: i === 1 }))}
+                      />
+                    </SettingRow>
+                    <SettingRow
+                      label="Buscar contenido 4K"
+                      hint="Desactivado por defecto para evitar trabas o formatos incompatibles. Al desactivarlo, las fuentes 4K quedan descartadas."
+                    >
+                      <Segmented
+                        options={['No', 'Sí']}
+                        value={sourcePrefs.allow4k ? 1 : 0}
+                        onChange={(i) =>
+                          onUpdateSourcePrefs((c) => ({
+                            ...c,
+                            allow4k: i === 1,
+                            quality: i === 0 && c.quality === '4K' ? 'auto' : c.quality,
+                          }))
+                        }
                       />
                     </SettingRow>
                   </SettingGroup>

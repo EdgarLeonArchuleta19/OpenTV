@@ -141,7 +141,7 @@ describe('sourceRanker', () => {
         // JS plugin HLS: no quality tag ("auto") -> treated as the target quality.
         { id: 'js', addonId: 'pelis', addonName: 'Pelispedia', title: 'Latino · fastream', url: 'https://cdn.example/master.m3u8', isJsPlugin: true },
       ],
-      DEFAULT_PREFS,
+      { ...DEFAULT_PREFS, allow4k: true },
       false,
       FAST_PC,
     );

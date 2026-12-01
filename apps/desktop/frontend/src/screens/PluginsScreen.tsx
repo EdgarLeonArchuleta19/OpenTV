@@ -903,7 +903,10 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
               <div className="space-y-2">
                 <div className="text-[13.5px] font-bold text-fg/80">Calidad objetivo</div>
                 <div className="flex flex-wrap gap-2">
-                  {(['auto', '4K', '1080p', '720p', 'SD'] as const).map((q) => {
+                  {(sourcePrefs.allow4k
+                    ? (['auto', '4K', '1080p', '720p', 'SD'] as const)
+                    : (['auto', '1080p', '720p', 'SD'] as const)
+                  ).map((q) => {
                     const active = sourcePrefs.quality === q;
                     return (
                       <button

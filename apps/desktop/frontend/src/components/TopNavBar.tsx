@@ -57,9 +57,9 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   return (
     <nav
       style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
-      className={`absolute top-0 right-0 left-0 z-30 flex h-[68px] lg:h-[76px] items-center justify-between gap-2 transition-colors duration-300 ${
+      className={`absolute top-0 right-0 left-0 z-30 flex h-[68px] lg:h-[76px] items-center justify-between gap-2 transition-[background-color,box-shadow,backdrop-filter] duration-300 ${
         scrolled
-          ? 'bg-page/[0.97] shadow-[0_1px_0_rgba(255,255,255,0.06)] light:shadow-[0_1px_0_rgba(0,0,0,0.08)]'
+          ? 'bg-page/82 backdrop-blur-md shadow-[0_1px_0_rgba(255,255,255,0.06)] light:bg-page/86 light:shadow-[0_1px_0_rgba(0,0,0,0.08)]'
           : 'bg-gradient-to-b from-[#08080a]/75 via-[#08080a]/30 to-transparent light:from-page/85 light:via-page/40'
       }`}
     >
@@ -109,7 +109,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             onClick={onOpenSearch}
             title="Buscar (Ctrl+F)"
             aria-label="Buscar"
-            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-fg/[0.08] bg-fg/[0.08] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:bg-fg/[0.16] cursor-pointer"
+            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg backdrop-blur-md transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
           >
             <Search className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
           </button>
@@ -120,7 +120,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={onOpenMyList}
           title="Mi lista"
           aria-label="Mi lista"
-          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-fg/[0.08] bg-fg/[0.08] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:bg-fg/[0.16] cursor-pointer"
+          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg backdrop-blur-md transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
         >
           <BookmarkPlus className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
         </button>
@@ -138,7 +138,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
         <span className="mx-1 hidden lg:inline-block h-5 w-px bg-fg/15 xl:mx-1.5" />
 
         <div className="hidden lg:flex shrink-0 items-center gap-2.5 text-fg">
-          <Wifi className="h-[20px] w-[20px] shrink-0 text-fg/65" />
+          <Wifi className="h-[24px] w-[24px] shrink-0 text-fg" />
           <span className="font-display text-[18px] xl:text-[20px] font-semibold tracking-[-0.01em] whitespace-nowrap tabular-nums">
             {clock}
           </span>

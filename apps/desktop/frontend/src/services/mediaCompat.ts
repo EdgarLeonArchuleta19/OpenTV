@@ -50,6 +50,11 @@ export function proactiveCompatHint(
   if (/\.(avi|flv|wmv|m2ts|mts|vob|mpg|mpeg|divx|rmvb)\b/.test(path)) {
     return 'transcode';
   }
+  // Raw MPEG-TS VOD files (e.g. DeepFlix _media.ts) are not playable natively by WebView2 <video>:
+  // remux cleanly via FFmpeg copy.
+  if (/\.ts(\?|#|$)/i.test(url)) {
+    return 'copy';
+  }
   if (source?.isTenBit) {
     return 'transcode';
   }

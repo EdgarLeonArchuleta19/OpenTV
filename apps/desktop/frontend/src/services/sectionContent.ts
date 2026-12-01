@@ -13,8 +13,15 @@ import type { HomeTabId, MediaItem } from '../types/models';
 export const KIDS_LISTS = {
   moviesPopular: 'kids-movies-popular',
   moviesAnimated: 'kids-movies-animated',
+  moviesTop: 'kids-movies-top',
+  moviesAdventure: 'kids-movies-adventure',
+  moviesComedy: 'kids-movies-comedy',
+  moviesFantasy: 'kids-movies-fantasy',
+  moviesMusic: 'kids-movies-music',
+  moviesShort: 'kids-movies-short',
   tvPopular: 'kids-tv-popular',
   tvTop: 'kids-tv-top',
+  tvAnimated: 'kids-tv-animated',
 } as const;
 
 /** Kitsu's current season (Kitsu ids): second choice for the first Anime row. */
@@ -43,7 +50,6 @@ export const TMDB_GENRES = {
 } as const;
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
-const KITSU = 'https://anime-kitsu.strem.fun';
 
 export interface SectionRowSpec {
   id: string;
@@ -81,7 +87,6 @@ export function rotationPeriodKey(dayKey: string = localDayKey(), periodDays = 3
 export function sectionRowSpecs(section: HomeTabId, dayKey: string = localDayKey()): SectionRowSpec[] {
   const g = TMDB_GENRES;
   const cin = CINEMETA;
-  const kit = KITSU;
   const period = rotationPeriodKey(dayKey, 3);
   switch (section) {
     case 'home': {
@@ -156,32 +161,42 @@ export function sectionRowSpecs(section: HomeTabId, dayKey: string = localDayKey
         ...pickDailyRows(rotating, 2, `rows:series:${period}`),
       ];
     }
-    case 'kids':
+    case 'kids': {
       // Rule: Kids = all-ages ratings (MX "AA"/"A", US "G"/"PG" fallback; TV needs the Kids
       // genre) from TMDB; without a TMDB key, Cinemeta's Family genre (never general Animation).
+      const rotating: SectionRowSpec[] = [
+        { id: 'k_adventure', title: 'Aventuras en familia', lists: [KIDS_LISTS.moviesAdventure], fallbackTitle: 'Aventuras familiares', url: `${cin}/catalog/movie/top/genre=Family.json` },
+        { id: 'k_comedy', title: 'Comedias para reír juntos', lists: [KIDS_LISTS.moviesComedy], fallbackTitle: 'Comedias familiares', url: `${cin}/catalog/movie/top/genre=Family.json` },
+        { id: 'k_fantasy', title: 'Magia y fantasía', lists: [KIDS_LISTS.moviesFantasy], fallbackTitle: 'Fantasía familiar', url: `${cin}/catalog/movie/top/genre=Family.json` },
+        { id: 'k_music', title: 'Musicales y canciones', lists: [KIDS_LISTS.moviesMusic], fallbackTitle: 'Musicales en familia', url: `${cin}/catalog/movie/imdbRating/genre=Family.json` },
+        { id: 'k_short', title: 'Cortas · ≤ 90 min', lists: [KIDS_LISTS.moviesShort], fallbackTitle: 'Películas cortas', url: `${cin}/catalog/movie/top/genre=Family.json` },
+        { id: 'k_tv_anim', title: 'Caricaturas y animación', lists: [KIDS_LISTS.tvAnimated], fallbackTitle: 'Series animadas familiares', url: `${cin}/catalog/series/top/genre=Family.json` },
+      ];
       return [
         { id: 'k_movies', title: 'Películas para todos', lists: [KIDS_LISTS.moviesPopular], fallbackTitle: 'Películas familiares', url: `${cin}/catalog/movie/top/genre=Family.json` },
         { id: 'k_series', title: 'Series infantiles', lists: [KIDS_LISTS.tvPopular], fallbackTitle: 'Series para toda la familia', url: `${cin}/catalog/series/top/genre=Family.json` },
         { id: 'k_animated', title: 'Animadas para niños', lists: [KIDS_LISTS.moviesAnimated], fallbackTitle: 'Favoritas de la familia', url: `${cin}/catalog/movie/imdbRating/genre=Family.json` },
         { id: 'k_series_top', title: 'Las favoritas de los niños', lists: [KIDS_LISTS.tvTop], fallbackTitle: 'Series favoritas de la familia', url: `${cin}/catalog/series/imdbRating/genre=Family.json` },
+        { id: 'k_classics', title: 'Clásicos familiares', lists: [KIDS_LISTS.moviesTop], fallbackTitle: 'Clásicos para todos', url: `${cin}/catalog/movie/imdbRating/genre=Family.json` },
+        ...pickDailyRows(rotating, 2, `rows:kids:${period}`),
       ];
+    }
     case 'anime': {
-      // Rule: Anime comes exclusively from anime lists (TMDB Japanese animation, then Kitsu).
-      // First row: this season on TMDB, then this season on Kitsu, then Kitsu's trending catalog.
+      // 100 % TMDB Japanese animation (Spanish titles, IMDb ids, exact movie/series types, zero Kitsu duplicates).
       const rotating: SectionRowSpec[] = [
-        { id: 'a_action', title: 'Acción y aventura', lists: [ANIME_LISTS.action], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Action.json` },
-        { id: 'a_classics', title: 'Clásicos del anime', lists: [ANIME_LISTS.classics], url: `${kit}/catalog/anime/kitsu-anime-rating.json` },
-        { id: 'a_scifi', title: 'Fantasía y ciencia ficción', lists: [ANIME_LISTS.scifi], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Fantasy.json` },
-        { id: 'a_comedy', title: 'Comedia anime', lists: [ANIME_LISTS.comedy], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Comedy.json` },
-        { id: 'a_drama', title: 'Drama anime', lists: [ANIME_LISTS.drama], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Drama.json` },
-        { id: 'a_romance', title: 'Romance anime', lists: [ANIME_LISTS.romance], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Romance.json` },
-        { id: 'a_mystery', title: 'Misterio y thriller anime', lists: [ANIME_LISTS.mystery], url: `${kit}/catalog/anime/kitsu-anime-popular/genre=Mystery.json` },
+        { id: 'a_action', title: 'Acción y aventura', lists: [ANIME_LISTS.action], url: '' },
+        { id: 'a_classics', title: 'Clásicos del anime', lists: [ANIME_LISTS.classics], url: '' },
+        { id: 'a_scifi', title: 'Fantasía y ciencia ficción', lists: [ANIME_LISTS.scifi], url: '' },
+        { id: 'a_comedy', title: 'Comedia anime', lists: [ANIME_LISTS.comedy], url: '' },
+        { id: 'a_drama', title: 'Drama anime', lists: [ANIME_LISTS.drama], url: '' },
+        { id: 'a_romance', title: 'Romance anime', lists: [ANIME_LISTS.romance], url: '' },
+        { id: 'a_mystery', title: 'Misterio y thriller anime', lists: [ANIME_LISTS.mystery], url: '' },
       ];
       return [
-        { id: 'a_season', title: 'Tendencias de la temporada', lists: [ANIME_LISTS.season, ANIME_SEASON_LIST], fallbackTitle: 'Tendencias del anime', url: `${kit}/catalog/anime/kitsu-anime-trending.json` },
-        { id: 'a_airing', title: 'En emisión', lists: [ANIME_LISTS.airing], url: `${kit}/catalog/anime/kitsu-anime-airing.json` },
-        { id: 'a_popular', title: 'Más populares', lists: [ANIME_LISTS.popular], url: `${kit}/catalog/anime/kitsu-anime-popular.json` },
-        { id: 'a_rated', title: 'Mejor valorados', lists: [ANIME_LISTS.top], url: `${kit}/catalog/anime/kitsu-anime-rating.json` },
+        { id: 'a_season', title: 'Tendencias de la temporada', lists: [ANIME_LISTS.season], url: '' },
+        { id: 'a_airing', title: 'En emisión', lists: [ANIME_LISTS.airing], url: '' },
+        { id: 'a_popular', title: 'Más populares', lists: [ANIME_LISTS.popular], url: '' },
+        { id: 'a_rated', title: 'Mejor valorados', lists: [ANIME_LISTS.top], url: '' },
         ...pickDailyRows(rotating, 2, `rows:anime:${period}`),
         { id: 'a_movies', title: 'Películas de anime', lists: [ANIME_LISTS.movies], url: '' },
       ];
@@ -218,7 +233,7 @@ export function kidsTmdbItem(raw: Record<string, unknown>): MediaItem | null {
     synopsis: str(raw.overview),
     poster: str(raw.poster),
     backdrop: str(raw.backdrop),
-    isAnime: false,
+    isAnime: Boolean(raw.isAnime),
   };
 }
 

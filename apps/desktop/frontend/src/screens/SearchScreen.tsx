@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Clock, LayoutGrid, List, Search, X } from 'lucide-react';
+import { ChevronLeft, LayoutGrid, List, Search, X } from 'lucide-react';
 import type { InstalledPlugin, MediaItem } from '../types/models';
 import { loadCatalogSection, searchAllCatalogs } from '../services/stremio';
 import { coreListItems } from '../services/sectionContent';
 import { desktopApi, resizedImageUrl } from '../services/tauri';
-import { PosterCard } from '../components/CommonComponents';
+import { PickerSelect, PosterCard } from '../components/CommonComponents';
 
 interface BrowsePreset {
   id: string;
@@ -60,10 +60,7 @@ interface SearchScreenProps {
 export const SearchScreen: React.FC<SearchScreenProps> = ({
   kidsOnly,
   plugins,
-  recentSearches,
   onAddRecent,
-  onRemoveRecent,
-  onClearRecents,
   onOpenTitle,
   onBack,
 }) => {
@@ -74,36 +71,45 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'movie' | 'series' | 'anime'>('all');
   const [activePreset, setActivePreset] = useState<BrowsePreset | null>(null);
   const [presetResults, setPresetResults] = useState<MediaItem[]>([]);
   const [loadingPreset, setLoadingPreset] = useState(false);
 
-  const visiblePresets = useMemo(
-    () => (kidsOnly ? KIDS_PRESETS : [...TIME_PRESETS, ...GENRE_PRESETS]),
+  const typeOptions = useMemo(
+    () =>
+      kidsOnly
+        ? [
+            { value: 'all', label: 'Todo' },
+            { value: 'movie', label: 'Películas' },
+            { value: 'series', label: 'Series' },
+          ]
+        : [
+            { value: 'all', label: 'Todo' },
+            { value: 'movie', label: 'Películas' },
+            { value: 'series', label: 'Series' },
+            { value: 'anime', label: 'Anime' },
+          ],
     [kidsOnly],
   );
+  const genreOptions = useMemo(
+    () => [{ value: 'all', label: 'Todos' }, ...GENRE_PRESETS.map((p) => ({ value: p.id, label: p.label }))],
+    [],
+  );
+  const timeOptions = useMemo(
+    () => [{ value: 'all', label: 'Todas' }, ...TIME_PRESETS.map((p) => ({ value: p.id, label: p.label }))],
+    [],
+  );
+  const selectedGenre = activePreset?.group === 'genre' ? activePreset.id : 'all';
+  const selectedTime = activePreset?.group === 'time' ? activePreset.id : 'all';
 
-  const selectPreset = async (preset: BrowsePreset) => {
-    if (activePreset?.id === preset.id) {
-      setActivePreset(null);
-      setPresetResults([]);
-      return;
-    }
-    setActivePreset(preset);
-    // Time chips always switch to browsing by duration/format (clearing any active text query).
-    if (preset.group === 'time' && (hasSearched || query)) {
-      setQuery('');
-      setResults([]);
-      setHasSearched(false);
-    }
-    // If a text search is active and this is a genre chip, filter the text results locally.
-    if (hasSearched && preset.group === 'genre' && preset.matchGenres) return;
+  const loadLists = async (lists: string[]) => {
     setLoadingPreset(true);
     setPresetResults([]);
     const seq = ++searchSeq.current;
     try {
       const batches = await Promise.all(
-        preset.lists.map(async (list) => {
+        lists.map(async (list) => {
           const res = await desktopApi.tmdb<{ items?: Array<Record<string, unknown>> }>(list);
           return coreListItems(list, Array.isArray(res?.items) ? res.items : []);
         }),
@@ -125,20 +131,72 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     }
   };
 
+  const selectPreset = async (preset: BrowsePreset | null) => {
+    if (!preset) {
+      setActivePreset(null);
+      setPresetResults([]);
+      return;
+    }
+    setActivePreset(preset);
+    if (preset.group === 'time' && (hasSearched || query)) {
+      setQuery('');
+      setResults([]);
+      setHasSearched(false);
+    }
+    if (hasSearched && preset.group === 'genre' && preset.matchGenres) return;
+    await loadLists(preset.lists);
+  };
+
+  const handleTypeChange = (next: string) => {
+    const val = next as 'all' | 'movie' | 'series' | 'anime';
+    setTypeFilter(val);
+    if (kidsOnly) {
+      if (val === 'movie') void selectPreset(KIDS_PRESETS[0]);
+      else if (val === 'series') void selectPreset(KIDS_PRESETS[1]);
+      else void selectPreset(null);
+    }
+  };
+
+  const handleGenreChange = (id: string) => {
+    if (id === 'all') {
+      if (activePreset?.group === 'genre') void selectPreset(null);
+      return;
+    }
+    const found = GENRE_PRESETS.find((p) => p.id === id) ?? null;
+    void selectPreset(found);
+  };
+
+  const handleTimeChange = (id: string) => {
+    if (id === 'all') {
+      if (activePreset?.group === 'time') void selectPreset(null);
+      return;
+    }
+    const found = TIME_PRESETS.find((p) => p.id === id) ?? null;
+    void selectPreset(found);
+  };
+
   const displayedResults = useMemo(() => {
+    let base: MediaItem[];
     if (hasSearched) {
       if (activePreset?.group === 'genre' && activePreset.matchGenres) {
-        if (activePreset.id === 'g_anime') return results.filter((r) => r.isAnime || r.type === 'anime');
-        const needles = activePreset.matchGenres;
-        return results.filter((r) =>
-          r.genres.some((g) => needles.some((n) => g.toLowerCase().includes(n))),
-        );
+        if (activePreset.id === 'g_anime') base = results.filter((r) => r.isAnime || r.type === 'anime');
+        else {
+          const needles = activePreset.matchGenres;
+          base = results.filter((r) => r.genres.some((g) => needles.some((n) => g.toLowerCase().includes(n))));
+        }
+      } else {
+        base = results;
       }
-      return results;
+    } else {
+      base = activePreset ? presetResults : [];
     }
-    return activePreset ? presetResults : [];
-  }, [activePreset, hasSearched, presetResults, results]);
+    if (typeFilter === 'movie') return base.filter((r) => r.type === 'movie');
+    if (typeFilter === 'series') return base.filter((r) => r.type === 'series' && !r.isAnime);
+    if (typeFilter === 'anime') return base.filter((r) => r.isAnime || r.type === 'anime');
+    return base;
+  }, [activePreset, hasSearched, presetResults, results, typeFilter]);
 
+  const anyFilter = typeFilter !== 'all' || Boolean(activePreset);
   const showingResults = hasSearched || Boolean(activePreset);
   const isBusy = hasSearched ? searching : loadingPreset;
 
@@ -268,84 +326,39 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         </form>
       </div>
 
-      {/* Quick Time & Genre Filter Chips */}
+      {/* Minimal left-aligned dropdown filters (Tipo / Género / Duración) */}
       <div
         style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
-        className="ot-no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto border-b border-fg/[0.06] py-3"
+        className="relative z-20 flex shrink-0 flex-wrap items-center justify-start gap-2 pt-4 pb-1"
       >
-        {visiblePresets.map((p, idx) => {
-          const on = activePreset?.id === p.id;
-          const divider = !kidsOnly && idx === TIME_PRESETS.length;
-          return (
-            <React.Fragment key={p.id}>
-              {divider && <span className="mx-1 h-5 w-px shrink-0 bg-fg/15" />}
-              <button
-                type="button"
-                onClick={() => void selectPreset(p)}
-                style={on ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' } : undefined}
-                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition cursor-pointer ${
-                  on
-                    ? 'border-transparent'
-                    : 'border-fg/10 bg-fg/[0.05] text-fg/80 hover:border-fg/20 hover:bg-fg/[0.11] hover:text-fg'
-                }`}
-              >
-                {p.group === 'time' && <Clock className="h-3.5 w-3.5 opacity-80" />}
-                <span>{p.label}</span>
-              </button>
-            </React.Fragment>
-          );
-        })}
+        <PickerSelect label="Tipo" value={typeFilter} options={typeOptions} onChange={handleTypeChange} />
+        {!kidsOnly && (
+          <>
+            <PickerSelect label="Género" value={selectedGenre} options={genreOptions} onChange={handleGenreChange} />
+            <PickerSelect label="Duración" value={selectedTime} options={timeOptions} onChange={handleTimeChange} />
+          </>
+        )}
+        {anyFilter && (
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('all');
+              void selectPreset(null);
+            }}
+            className="h-9 rounded-full px-3 text-[12.5px] font-semibold text-fg/55 transition hover:bg-fg/[0.06] hover:text-fg cursor-pointer"
+          >
+            Quitar filtros
+          </button>
+        )}
       </div>
 
       {/* Scrollable Results / Popular Body */}
       <div
         style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
-        className="ot-scroll flex-1 overflow-y-auto pt-7 pb-16"
+        className="ot-scroll flex-1 overflow-y-auto pt-5 pb-16"
       >
         {!showingResults ? (
           <div className="space-y-9">
-            {/* Búsquedas recientes */}
-            {recentSearches.length > 0 && (
-              <section className="space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-[20px] font-bold tracking-[-0.02em] text-fg">
-                    Búsquedas recientes
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={onClearRecents}
-                    className="rounded-lg px-3 py-1 text-[13.5px] font-medium text-fg/55 light:text-muted transition hover:bg-fg/[0.08] hover:text-fg cursor-pointer"
-                  >
-                    Limpiar
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-2.5">
-                  {recentSearches.map((q) => (
-                    <div
-                      key={q}
-                      onClick={() => void executeSearch(q)}
-                      className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-fg/10 bg-fg/[0.06] pr-1.5 pl-4 text-[14.5px] text-fg transition hover:-translate-y-0.5 hover:border-fg/20 hover:bg-fg/[0.12]"
-                    >
-                      <Clock className="h-3.5 w-3.5 text-fg/50 light:text-muted" />
-                      <span>{q}</span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRemoveRecent(q);
-                        }}
-                        aria-label={`Quitar ${q}`}
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-fg/45 light:text-muted transition hover:bg-fg/15 hover:text-fg cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
             {/* Búsqueda popular (`02-busqueda-menu-componentes.css:60-81`) */}
             {popular.length > 0 && (
               <section className="space-y-4">

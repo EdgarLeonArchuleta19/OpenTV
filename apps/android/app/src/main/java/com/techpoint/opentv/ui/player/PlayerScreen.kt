@@ -1304,16 +1304,21 @@ private suspend fun searchPlayerSources(
     val startedAt = System.currentTimeMillis()
     val jsActive = jsPlugins.activePlugins(plugins)
     val pendingJs = java.util.Collections.synchronizedSet(LinkedHashSet(jsActive.map { it.name }))
-    var stremioList: List<StreamSource>? = null
+    val stremioList = java.util.Collections.synchronizedList(mutableListOf<StreamSource>())
+    var stremioDone = false
     val jsList = java.util.Collections.synchronizedList(mutableListOf<StreamSource>())
     var jsDone = jsActive.isEmpty()
     var firstResultAt = 0L
 
     onStatus("Preparando el video…")
     val stremioJob = launch {
-        stremioList = runCatching { stremio.fetchStreams(item, episode, plugins) }.getOrDefault(emptyList())
+        runCatching {
+            // Each slow addon publishes its rows while the rest are still running.
+            stremio.fetchStreams(item, episode, plugins) { found -> stremioList.addAll(found) }
+        }
+        stremioDone = true
         // Auto-play skips Detail: start the torrent engine (DHT) here while the pick grace runs.
-        if (stremioList.any { it.infoHash.isNotBlank() }) {
+        if (synchronized(stremioList) { stremioList.any { it.infoHash.isNotBlank() } }) {
             launch(Dispatchers.IO) { runCatching { RustServiceBridge.callRpc("torrentWarm") } }
         }
     }
@@ -1329,7 +1334,7 @@ private suspend fun searchPlayerSources(
     }
 
     suspend fun rankAll(): List<StreamSource> {
-        val all = stremioList.orEmpty() + synchronized(jsList) { jsList.toList() }
+        val all = synchronized(stremioList) { stremioList.toList() } + synchronized(jsList) { jsList.toList() }
         return withContext(Dispatchers.Default) {
             SourceRanker.rank(
                 all, SourceRanker.forTitle(sourcePrefs, item), mediaCaps, isEpisode = episode != null, isLowMemory = isLowMemory,
@@ -1343,8 +1348,7 @@ private suspend fun searchPlayerSources(
     var picked: StreamSource? = null
     while (true) {
         delay(250L)
-        val stremioDone = stremioJob.isCompleted
-        val count = stremioList.orEmpty().size + jsList.size
+        val count = stremioList.size + jsList.size
         if (count != rankedCount) {
             ranked = rankAll()
             rankedCount = count
@@ -1383,10 +1387,11 @@ private suspend fun searchPlayerSources(
     onStatus("Cargando…")
     onRanked(ranked, picked)
 
-    // Slow sites keep answering in the background: their streams join the picker and fallbacks.
-    if (!jsJob.isCompleted) {
-        jsJob.join()
-        val count = stremioList.orEmpty().size + jsList.size
+    // Slow Stremio/JS sources keep answering in the background: they join the picker and fallbacks.
+    if (!stremioDone || !jsJob.isCompleted) {
+        if (!stremioDone) stremioJob.join()
+        if (!jsJob.isCompleted) jsJob.join()
+        val count = stremioList.size + jsList.size
         if (count != rankedCount) {
             val late = rankAll()
             Log.i(PLAY_TAG, "late sources: ${late.count { it.isDirect }} directas")

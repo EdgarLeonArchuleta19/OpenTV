@@ -228,12 +228,12 @@ class StremioClient(
 
     /** Inspects either a Stremio-compatible manifest.json or a kino-plugin.json repo/domain. */
     suspend fun inspectPlugin(rawInput: String): Result<PluginInspectResult> {
-        val input = rawInput.trim()
-        if (input.isBlank()) return Result.failure(IllegalArgumentException("Ingresa un enlace o repositorio válido"))
+        val plan = classifyAddonInput(rawInput)
+        if (plan is AddonInputPlan.None) return Result.failure(IllegalArgumentException("Ingresa un enlace o repositorio válido"))
 
-        // Check if it's a kino JS plugin (raw URL, github repo, or known domain)
-        val kinoBase = resolveKinoRawBase(input)
-        if (kinoBase != null) {
+        // 1. Kino JS plugin (explicit kino-plugin.json, raw URL, GitHub repo, or a mapped domain).
+        if (plan is AddonInputPlan.Kino) {
+            val kinoBase = plan.base
             val manifestUrl = "$kinoBase/kino-plugin.json"
             val obj = fetchViaRustText(manifestUrl)
                 ?: return Result.failure(
@@ -273,12 +273,18 @@ class StremioClient(
             )
         }
 
-        // Standard Stremio-compatible manifest.json
-        val url = normalizeManifestUrl(input)
+        // 2. Standard Stremio-compatible manifest.json.
+        val url = when (plan) {
+            is AddonInputPlan.Manifest -> plan.url
+            is AddonInputPlan.Site -> plan.url
+            else -> return Result.failure(IllegalArgumentException("Ingresa un enlace o repositorio válido"))
+        }
         val manifest = getJson(url, ttlMs = 0L)
         if (manifest == null) {
-            val liveWeb = liveWebPluginFromUrl(input)
-            if (liveWeb != null) return Result.success(PluginInspectResult.Plugin(liveWeb))
+            if (plan is AddonInputPlan.Site) {
+                val liveWeb = liveWebPluginFromUrl(withScheme(rawInput.trim()))
+                if (liveWeb != null) return Result.success(PluginInspectResult.Plugin(liveWeb))
+            }
             return Result.failure(IllegalStateException("No se pudo leer el manifiesto de la fuente"))
         }
         val id = manifest.str("id").ifBlank { PluginCatalogs.stremioBaseFromUrl(url) }
@@ -671,12 +677,15 @@ class StremioClient(
         val encId = URLEncoder.encode(rawId, "UTF-8")
         val metaObj = getJson("$base/meta/$reqType/$encId.json")?.get("meta") as? JsonObject
 
+        val metaImdb = metaObj?.str("imdb_id").orEmpty().trim()
+        val hasImdbUpgrade = rawId.startsWith("kitsu:") && metaImdb.startsWith("tt")
         val enrichedItem = if (metaObj != null) {
             val genres = MetaJson.strings(metaObj["genres"])
                 .ifEmpty { item.genres }
             val cast = MetaJson.strings(metaObj["cast"])
             val director = MetaJson.strings(metaObj["director"]).joinToString(", ")
             item.copy(
+                id = if (hasImdbUpgrade) "stremio:$metaImdb" else item.id,
                 title = metaObj.str("name").ifBlank { item.title },
                 year = metaObj.str("releaseInfo").take(4).ifBlank { metaObj.str("year").ifBlank { item.year } },
                 score = metaObj.str("imdbRating").ifBlank { item.score },
@@ -691,7 +700,10 @@ class StremioClient(
             )
         } else item
 
-        val episodes = MetaJson.parseEpisodes(metaObj?.get("videos"), rawId, enrichedItem.backdrop)
+        val rawEpisodes = MetaJson.parseEpisodes(metaObj?.get("videos"), if (hasImdbUpgrade) metaImdb else rawId, enrichedItem.backdrop)
+        val episodes = if (hasImdbUpgrade) {
+            rawEpisodes.map { ep -> ep.copy(id = "$metaImdb:${ep.season}:${ep.number}") }
+        } else rawEpisodes
 
         val es = esDeferred.await()
         val esItem = if (es != null) {
@@ -718,7 +730,6 @@ class StremioClient(
         }.orEmpty()
 
         // Related titles ("Quizás te guste"): anime stays anime-only.
-        val metaImdb = metaObj?.str("imdb_id").orEmpty().trim()
         val related = if (reqType == "anime" || enrichedItem.isAnime) {
             animeRelated(enrichedItem, metaImdb)
         } else {
@@ -734,28 +745,31 @@ class StremioClient(
         )
     }
 
-    /** Queries all installed Stremio-compatible stream plugins concurrently. */
+    /**
+     * Queries all installed Stremio-compatible stream plugins concurrently. Each plugin's rows
+     * are published through [onPluginResult] as soon as they land, so slow scrapers never hide
+     * the fast sources behind one global await.
+     */
     suspend fun fetchStreams(
         item: MediaItem,
         episode: Episode?,
         plugins: List<InstalledPlugin>,
+        onPluginResult: ((List<StreamSource>) -> Unit)? = null,
     ): List<StreamSource> = coroutineScope {
         val rawId = item.id.removePrefix("stremio:")
         val streamId = if (episode != null) {
             if (episode.id.contains(":")) episode.id else "$rawId:${episode.season}:${episode.number}"
         } else rawId
-        // TMDB anime rows carry IMDb ids and a real movie/series type; Kitsu ids are series.
-        val reqType = when {
-            rawId.startsWith("kitsu:") || (item.isAnime && !rawId.startsWith("tt")) -> "series"
-            item.isSeries -> "series"
-            else -> "movie"
-        }
+        // An anime movie (episode == null, tt... id) must query /stream/movie/, not /stream/series/.
+        val reqType = if (episode != null || rawId.startsWith("kitsu:")) "series" else "movie"
         val encId = URLEncoder.encode(streamId, "UTF-8")
 
         val streamPlugins = plugins.filter { !it.disabled && it.kind == "stremio" && it.hasStream && it.baseUrl.isNotBlank() }
         val jobs = streamPlugins.map { plugin ->
             async {
-                withTimeoutOrNull(8_000L) {
+                // 15 s matches the OkHttp read timeout: enough for scrapers like AnimES, and the
+                // partial callback keeps the picker usable while that wait runs.
+                val rows = withTimeoutOrNull(15_000L) {
                     val url = "${plugin.baseUrl}/stream/$reqType/$encId.json"
                     val obj = getJson(url, ttlMs = 3 * 60_000L) ?: return@withTimeoutOrNull emptyList()
                     val arr = MetaJson.arr(obj["streams"])
@@ -763,6 +777,8 @@ class StremioClient(
                         parseStream(el, plugin, idx)
                     }
                 }.orEmpty()
+                if (rows.isNotEmpty()) onPluginResult?.invoke(rows)
+                rows
             }
         }
         jobs.awaitAll().flatten()
@@ -778,7 +794,7 @@ class StremioClient(
         val subId = if (episode != null) {
             if (episode.id.contains(":")) episode.id else "$rawId:${episode.season}:${episode.number}"
         } else rawId
-        val reqType = if (item.isSeries) "series" else "movie"
+        val reqType = if (episode != null) "series" else "movie"
         val encId = URLEncoder.encode(subId, "UTF-8")
 
         val subPlugins = plugins.filter { !it.disabled && it.kind == "stremio" && it.hasSubtitles && it.baseUrl.isNotBlank() }
@@ -846,18 +862,14 @@ class StremioClient(
         if (clean.length < 2) return@coroutineScope emptyList()
         val enc = URLEncoder.encode(clean, "UTF-8")
 
-        val animeDeferred = if (kidsOnly) null else async {
-            val url = "https://anime-kitsu.strem.fun/catalog/anime/kitsu-anime-trending/search=$enc.json"
-            val obj = getJson(url, ttlMs = 5 * 60_000L) ?: return@async emptyList()
-            MetaJson.arr(obj["metas"]).mapNotNull { parseMetaSummary(it, url, "Búsqueda", true) }
-        }
+        // 100 % TMDB search (Spanish titles, real movie/series types, `isAnime` flag, IMDb ids).
+        // No Kitsu injection (prevents Japanese romaji duplicates and `kitsu:` 403s).
         val tmdb = tmdbFind(clean)
         val fallback = if (tmdb.isEmpty()) cinemetaSearch(clean) else emptyList()
-        val anime = animeDeferred?.await().orEmpty()
 
         SearchResults.merge(
             tmdb = tmdb,
-            anime = anime,
+            anime = emptyList(),
             cinemeta = fallback,
             kidsOnly = kidsOnly,
             kidsApproved = kidsApprovedIds,
@@ -988,20 +1000,71 @@ class StremioClient(
         }
     }
 
-    private fun resolveKinoRawBase(input: String): String? {
-        if (input.contains("raw.githubusercontent.com") && input.contains("kino-plugin.json")) {
-            return input.substringBefore("/kino-plugin.json").removeSuffix("/")
+    private sealed interface AddonInputPlan {
+        data class Kino(val base: String) : AddonInputPlan
+        data class Manifest(val url: String) : AddonInputPlan
+        data class Site(val url: String) : AddonInputPlan
+        object None : AddonInputPlan
+    }
+
+    private fun withScheme(input: String): String {
+        val clean = input.trim().replace(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
+        return if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(clean)) clean
+        else "https://" + clean.trimStart('/')
+    }
+
+    private fun hostOf(input: String): String = runCatching {
+        java.net.URL(withScheme(input)).host.removePrefix("www.").lowercase(Locale.ROOT)
+    }.getOrDefault("")
+
+    /** The host map is only a shortcut for a bare domain, never for a page/path on that domain. */
+    private fun isBareHostUrl(input: String): Boolean = runCatching {
+        val u = java.net.URL(withScheme(input))
+        (u.path.isEmpty() || u.path == "/") && u.query.isNullOrEmpty() && u.ref.isNullOrEmpty()
+    }.getOrDefault(false)
+
+    /**
+     * Decides how an addon input must be resolved. The order is the contract: an explicit
+     * manifest URL always wins over host heuristics, so a domain that serves both a kino repo
+     * and a Stremio addon (e.g. pigamer37.alwaysdata.net) can never be hijacked again.
+     */
+    private fun classifyAddonInput(rawInput: String): AddonInputPlan {
+        val input = rawInput.trim().replace(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
+        if (input.isBlank()) return AddonInputPlan.None
+
+        // 1. The user named the contract: an explicit manifest is a Stremio addon, full stop.
+        if (Regex("/manifest\\.json(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(input)) {
+            return AddonInputPlan.Manifest(withScheme(input))
         }
+
+        // 2. Kino plugin manifest: its own directory is the plugin base (raw GitHub or a static host).
+        if (Regex("/kino-plugin\\.json(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(input)) {
+            val base = input.replace(Regex("/kino-plugin\\.json(\\?|$)", RegexOption.IGNORE_CASE), "").removeSuffix("/")
+            return AddonInputPlan.Kino(base)
+        }
+
+        // 3. GitHub repo shorthand or URL is always a kino source.
         if (Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(input)) {
-            return "https://raw.githubusercontent.com/$input/HEAD"
+            return AddonInputPlan.Kino("https://raw.githubusercontent.com/$input/HEAD")
         }
         val gh = Regex("""^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE).find(input)
         if (gh != null) {
-            return "https://raw.githubusercontent.com/${gh.groupValues[1].removeSuffix(".git")}/HEAD"
+            return AddonInputPlan.Kino("https://raw.githubusercontent.com/${gh.groupValues[1].removeSuffix(".git")}/HEAD")
         }
-        val host = Regex("""^(?:https?://)?(?:www\.)?([a-z0-9.-]+\.[a-z]{2,})""", RegexOption.IGNORE_CASE).find(input)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
-        val mapped = host?.let { PluginCatalogs.JsPluginHostMap[it] }
-        return mapped?.let { "https://raw.githubusercontent.com/$it/HEAD" }
+
+        // 4. A bare host known to ship a kino plugin (the map is a fallback, never a hijack).
+        val mapped = PluginCatalogs.JsPluginHostMap[hostOf(input)]
+        if (!mapped.isNullOrBlank() && isBareHostUrl(input)) {
+            return AddonInputPlan.Kino("https://raw.githubusercontent.com/$mapped/HEAD")
+        }
+
+        // 5. Any other URL is probed as a Stremio manifest; a plain site can still become live-web.
+        if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(input) ||
+            Regex("^[a-z0-9.-]+\\.[a-z]{2,}(?::\\d+)?(?:[/?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(input)
+        ) {
+            return AddonInputPlan.Site(normalizeManifestUrl(withScheme(input)))
+        }
+        return AddonInputPlan.None
     }
 
     private suspend fun fetchViaRustText(url: String): JsonObject? {

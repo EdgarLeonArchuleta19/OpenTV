@@ -9,7 +9,15 @@ vi.mock('./tauri', () => ({
   },
 }));
 
-import { clearCatalogCache, fetchExternalSubtitles, loadCatalogSection, loadSeasonEpisodes, loadTitleDetail } from './stremio';
+import {
+  classifyAddonInput,
+  clearCatalogCache,
+  fetchExternalSubtitles,
+  inspectPlugin,
+  loadCatalogSection,
+  loadSeasonEpisodes,
+  loadTitleDetail,
+} from './stremio';
 import { clearLocalizeCache } from './localize';
 import { BUILTIN_PLUGINS } from './catalogs';
 import type { MediaItem } from '../types/models';
@@ -106,12 +114,8 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
     expect(tmdbMock).not.toHaveBeenCalled();
   });
 
-  it('Anime: TMDB anime lists as anime items, Kitsu season list second', async () => {
-    tmdbMock.mockImplementation(async (list: string) => {
-      if (list === 'anime:season') return { items: [] };
-      if (list === 'anime-season') return { items: [{ kitsuId: '50021', title: 'Kusuriya', backdrop: 'k.jpg' }] };
-      return { items: [tmdbItem(7, 'tv'), tmdbItem(8, 'movie')] };
-    });
+  it('Anime: 100 % TMDB anime lists with real IMDb ids and movie/anime types', async () => {
+    tmdbMock.mockImplementation(async () => ({ items: [tmdbItem(7, 'tv'), tmdbItem(8, 'movie')] }));
     const rows = await loadCatalogSection('anime', []);
     expect(rows).toHaveLength(7);
     expect(rows.slice(0, 4).map((r) => r.title)).toEqual([
@@ -121,9 +125,13 @@ describe('loadCatalogSection: TMDB first, Cinemeta/Kitsu as hidden fallback', ()
       'Mejor valorados',
     ]);
     expect(rows[6].title).toBe('Películas de anime');
-    expect(rows[0].items[0]).toMatchObject({ id: 'stremio:kitsu:50021', type: 'anime' });
-    expect(rows[1].items[0]).toMatchObject({ id: 'stremio:tt1000007', type: 'anime', isAnime: true });
-    expect(rows[1].items[1]).toMatchObject({ id: 'stremio:tt1000008', type: 'movie', isAnime: true });
+    expect(rows[0].items).toHaveLength(2);
+    expect(rows[0].items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'stremio:tt1000007', type: 'anime', isAnime: true }),
+        expect.objectContaining({ id: 'stremio:tt1000008', type: 'movie', isAnime: true }),
+      ]),
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -290,5 +298,78 @@ describe('fetchExternalSubtitles', () => {
     clearCatalogCache();
     serviceMock.mockRejectedValueOnce(new Error('boom'));
     expect(await fetchExternalSubtitles(series, null, BUILTIN_PLUGINS)).toHaveLength(1);
+  });
+});
+
+describe('addon input classification: explicit contract wins over host heuristics', () => {
+  it('treats a manifest.json on a kino-mapped host as Stremio, never as its kino repo', () => {
+    const plan = classifyAddonInput('https://pigamer37.alwaysdata.net/manifest.json');
+    expect(plan).toEqual({ kind: 'manifest', url: 'https://pigamer37.alwaysdata.net/manifest.json' });
+  });
+
+  it('keeps the kino host map for a bare mapped host', () => {
+    const plan = classifyAddonInput('pigamer37.alwaysdata.net');
+    expect(plan).toMatchObject({ kind: 'kino', source: 'host' });
+    if (plan.kind === 'kino') {
+      expect(plan.base).toContain('raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD');
+    }
+  });
+
+  it('does not apply the kino host map to a page path on a mapped domain', () => {
+    const plan = classifyAddonInput('https://pigamer37.alwaysdata.net/watch/123');
+    expect(plan).toEqual({ kind: 'site', url: 'https://pigamer37.alwaysdata.net/watch/123/manifest.json' });
+  });
+
+  it('recognizes an explicit kino-plugin.json and GitHub repo shorthand', () => {
+    expect(classifyAddonInput('https://example.com/plugins/kino-plugin.json')).toMatchObject({
+      kind: 'kino',
+      base: 'https://example.com/plugins',
+      source: 'manifest',
+    });
+    expect(classifyAddonInput('owner/repo')).toMatchObject({
+      kind: 'kino',
+      base: 'https://raw.githubusercontent.com/owner/repo/HEAD',
+      source: 'repo',
+    });
+  });
+
+  it('inspects pigamer as a Stremio addon from the URL the user installed', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      expect(url).toBe('https://pigamer37.alwaysdata.net/manifest.json');
+      return jsonResponse({
+        id: 'com.animeflv.stremio.addon',
+        name: 'AnimES',
+        version: '1.5.5',
+        resources: ['stream', 'meta', 'catalog'],
+        types: ['movie', 'series', 'anime'],
+        catalogs: [{ type: 'anime', id: 'AnimeAV1', name: 'AnimeAV1' }],
+      });
+    });
+    serviceMock.mockResolvedValue({ ok: false, error: 'not a kino plugin' });
+
+    const result = await inspectPlugin('https://pigamer37.alwaysdata.net/manifest.json');
+    expect(serviceMock).not.toHaveBeenCalled();
+    expect(result.kind).toBe('plugin');
+    if (result.kind === 'plugin') {
+      expect(result.plugin).toMatchObject({
+        kind: 'stremio',
+        id: 'com.animeflv.stremio.addon',
+        name: 'AnimES',
+        baseUrl: 'https://pigamer37.alwaysdata.net',
+        hasStream: true,
+        hasMeta: true,
+      });
+    }
+  });
+
+  it('inspects a bare mapped host through its kino repo', async () => {
+    serviceMock.mockResolvedValue({ ok: true, text: JSON.stringify({ id: 'animes-es', name: 'Animes ES' }) });
+    const result = await inspectPlugin('pigamer37.alwaysdata.net');
+    expect(serviceMock).toHaveBeenCalledWith(
+      'pluginFetch',
+      expect.objectContaining({ url: 'https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/kino-plugin.json' }),
+    );
+    expect(result.kind).toBe('plugin');
+    if (result.kind === 'plugin') expect(result.plugin.kind).toBe('kino-js');
   });
 });

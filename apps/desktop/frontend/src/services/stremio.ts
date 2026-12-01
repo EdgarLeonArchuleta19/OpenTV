@@ -40,7 +40,11 @@ export function clearCatalogCache(): void {
   clearCoreListCache();
 }
 
-async function getJson(url: string, ttlMs = 10 * 60_000): Promise<Record<string, unknown> | null> {
+async function getJson(
+  url: string,
+  ttlMs = 10 * 60_000,
+  timeoutMs = 14_000,
+): Promise<Record<string, unknown> | null> {
   const now = Date.now();
   const hit = cache.get(url);
   if (hit && hit.expiresAt > now) {
@@ -60,15 +64,20 @@ async function getJson(url: string, ttlMs = 10 * 60_000): Promise<Record<string,
     const state = stored ? swrState(now - stored.at) : 'expired';
     if (stored && state !== 'expired') {
       cache.set(url, { data: stored.d, expiresAt: state === 'fresh' ? stored.at + CATALOG_FRESH_MS : now + ttlMs });
-      if (state === 'stale') void fetchJson(url, ttlMs, true);
+      if (state === 'stale') void fetchJson(url, ttlMs, true, timeoutMs);
       return stored.d;
     }
   }
 
-  return fetchJson(url, ttlMs, persist);
+  return fetchJson(url, ttlMs, persist, timeoutMs);
 }
 
-function fetchJson(url: string, ttlMs: number, persist: boolean): Promise<Record<string, unknown> | null> {
+function fetchJson(
+  url: string,
+  ttlMs: number,
+  persist: boolean,
+  timeoutMs: number,
+): Promise<Record<string, unknown> | null> {
   const pending = inflight.get(url);
   if (pending) return pending;
 
@@ -77,7 +86,7 @@ function fetchJson(url: string, ttlMs: number, persist: boolean): Promise<Record
       let data: Record<string, unknown> | null = null;
       try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 14_000);
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
         const resp = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
         clearTimeout(timer);
         if (resp.ok) {
@@ -96,7 +105,7 @@ function fetchJson(url: string, ttlMs: number, persist: boolean): Promise<Record
             url,
             method: 'GET',
             headers: { Accept: 'application/json' },
-            timeoutMs: 14_000,
+            timeoutMs,
           });
           if (res?.ok && typeof res.text === 'string' && res.text.trim()) {
             const parsed = JSON.parse(res.text) as unknown;
@@ -144,22 +153,83 @@ export function normalizeManifestUrl(input: string): string {
   return `${clean.replace(/\/$/, '')}/manifest.json`;
 }
 
-function resolveKinoRawBase(input: string): string | null {
-  const clean = input.trim();
-  if (/raw\.githubusercontent\.com.*kino-plugin\.json/i.test(clean)) {
-    return clean.replace(/\/kino-plugin\.json(\?.*)?$/i, '').replace(/\/$/, '');
+export type AddonInputPlan =
+  | { kind: 'kino'; base: string; source: 'manifest' | 'repo' | 'host' }
+  | { kind: 'manifest'; url: string }
+  | { kind: 'site'; url: string }
+  | { kind: 'none' };
+
+function withScheme(input: string): string {
+  const clean = input.trim().replace(/^stremio:\/\//i, 'https://');
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean.replace(/^\/+/, '')}`;
+}
+
+function hostOf(input: string): string {
+  try {
+    return new URL(withScheme(input)).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
   }
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(clean)) {
-    return `https://raw.githubusercontent.com/${clean}/HEAD`;
+}
+
+/** The host map is only a shortcut for a bare domain, never for a page/path on that domain. */
+function isBareHostUrl(input: string): boolean {
+  try {
+    const u = new URL(withScheme(input));
+    return (u.pathname === '' || u.pathname === '/') && !u.search && !u.hash;
+  } catch {
+    return false;
   }
-  const gh = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i.exec(clean);
-  if (gh) return `https://raw.githubusercontent.com/${gh[1].replace(/\.git$/i, '')}/HEAD`;
-  const hm = /^(?:https?:\/\/)?(?:www\.)?([a-z0-9.-]+\.[a-z]{2,})(?:\/.*)?$/i.exec(clean);
-  if (hm) {
-    const mapped = JS_PLUGIN_HOST_MAP[hm[1].toLowerCase()];
-    if (mapped) return `https://raw.githubusercontent.com/${mapped}/HEAD`;
+}
+
+/**
+ * Decides how an addon input must be resolved. The order is the contract: an explicit
+ * manifest URL always wins over host heuristics, so a domain that serves both a kino repo
+ * and a Stremio addon (e.g. pigamer37.alwaysdata.net) can never be hijacked again.
+ */
+export function classifyAddonInput(rawInput: string): AddonInputPlan {
+  const input = rawInput.trim().replace(/^stremio:\/\//i, 'https://');
+  if (!input) return { kind: 'none' };
+
+  // 1. The user named the contract: an explicit manifest is a Stremio addon, full stop.
+  if (/\/manifest\.json(\?.*)?$/i.test(input)) {
+    return { kind: 'manifest', url: withScheme(input) };
   }
-  return null;
+
+  // 2. Kino plugin manifest: its own directory is the plugin base (raw GitHub or a static host).
+  if (/\/kino-plugin\.json(\?.*)?$/i.test(input)) {
+    return {
+      kind: 'kino',
+      base: input.replace(/\/kino-plugin\.json(\?.*)?$/i, '').replace(/\/$/, ''),
+      source: 'manifest',
+    };
+  }
+
+  // 3. GitHub repo shorthand or URL is always a kino source.
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input)) {
+    return { kind: 'kino', base: `https://raw.githubusercontent.com/${input}/HEAD`, source: 'repo' };
+  }
+  const gh = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i.exec(input);
+  if (gh) {
+    return {
+      kind: 'kino',
+      base: `https://raw.githubusercontent.com/${gh[1].replace(/\.git$/i, '')}/HEAD`,
+      source: 'repo',
+    };
+  }
+
+  // 4. A bare host known to ship a kino plugin (the map is a fallback, never a hijack).
+  const host = hostOf(input);
+  const mapped = host ? JS_PLUGIN_HOST_MAP[host] : '';
+  if (mapped && isBareHostUrl(input)) {
+    return { kind: 'kino', base: `https://raw.githubusercontent.com/${mapped}/HEAD`, source: 'host' };
+  }
+
+  // 5. Any other URL is probed as a Stremio manifest; a plain site can still become live-web.
+  if (/^https?:\/\//i.test(input) || /^[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(input)) {
+    return { kind: 'site', url: normalizeManifestUrl(withScheme(input)) };
+  }
+  return { kind: 'none' };
 }
 
 function resolveLogoUrl(raw: unknown, base: string): string {
@@ -246,65 +316,61 @@ async function fetchStremioAddonCollection(
   return out;
 }
 
-export async function inspectPlugin(rawInput: string): Promise<PluginInspectResult> {
-  const input = rawInput.trim();
-  if (!input) throw new Error('Ingresa un enlace o repositorio válido');
-
-  const kinoBase = resolveKinoRawBase(input);
-  if (kinoBase) {
-    const manifestUrl = `${kinoBase}/kino-plugin.json`;
-    const res = await desktopApi.service<{ ok?: boolean; text?: string; error?: string }>('pluginFetch', {
+async function inspectKinoPlugin(kinoBase: string): Promise<PluginInspectResult> {
+  const manifestUrl = `${kinoBase}/kino-plugin.json`;
+  let res: { ok?: boolean; text?: string; error?: string } = {};
+  try {
+    res = await desktopApi.service<{ ok?: boolean; text?: string; error?: string }>('pluginFetch', {
       url: manifestUrl,
       method: 'GET',
       timeoutMs: 12_000,
     });
-    let manifest: Record<string, unknown> | null = null;
-    if (res.ok && res.text) {
+  } catch {
+    // The Rust fetch failed: the browser fetch below is the second, independent path.
+  }
+  let manifest: Record<string, unknown> | null = null;
+  if (res.ok && res.text) {
+    try {
       manifest = JSON.parse(res.text) as Record<string, unknown>;
-    } else {
-      manifest = await getJson(manifestUrl, 0);
+    } catch {
+      manifest = null;
     }
-    if (!manifest || !manifest.id || !manifest.name) {
-      throw new Error('No se encontró un kino-plugin.json válido');
-    }
-    const caps = Array.isArray(manifest.capabilities) ? (manifest.capabilities as string[]) : [];
-    const hasLive = caps.includes('live');
-    const hasCatalog = caps.includes('home') || caps.includes('search');
-    return {
-      kind: 'plugin',
-      plugin: {
-        id: `kino_${String(manifest.id)}`,
-        name: String(manifest.name),
-        url: manifestUrl,
-        baseUrl: kinoBase,
-        kind: 'kino-js',
-        description: String(manifest.description || ''),
-        logo: resolveLogoUrl(manifest.icon || manifest.logo, kinoBase),
-        version: String(manifest.version || ''),
-        builtin: false,
-        disabled: false,
-        allowLan: false,
-        hasCatalog,
-        // A live-only adapter is not queried for movie/episode sources.
-        hasStream: !hasLive || hasCatalog || caps.includes('resolve') || caps.includes('sources'),
-        hasSubtitles: false,
-        hasMeta: caps.includes('episodes'),
-        hasLive,
-        types: hasLive && !hasCatalog ? ['tv'] : hasLive ? ['movie', 'series', 'tv'] : ['movie', 'series'],
-        catalogs: [],
-        rawRepoBase: kinoBase,
-      },
-    };
   }
-
-  const url = normalizeManifestUrl(input);
-  const manifest = await getJson(url, 0);
-  if (!manifest) {
-    const liveWeb = liveWebPluginFromUrl(input);
-    if (liveWeb) return { kind: 'plugin', plugin: liveWeb };
-    throw new Error('No se pudo leer el manifiesto de la fuente');
+  if (!manifest) manifest = await getJson(manifestUrl, 0);
+  if (!manifest || !manifest.id || !manifest.name) {
+    throw new Error('No se encontró un kino-plugin.json válido');
   }
+  const caps = Array.isArray(manifest.capabilities) ? (manifest.capabilities as string[]) : [];
+  const hasLive = caps.includes('live');
+  const hasCatalog = caps.includes('home') || caps.includes('search');
+  return {
+    kind: 'plugin',
+    plugin: {
+      id: `kino_${String(manifest.id)}`,
+      name: String(manifest.name),
+      url: manifestUrl,
+      baseUrl: kinoBase,
+      kind: 'kino-js',
+      description: String(manifest.description || ''),
+      logo: resolveLogoUrl(manifest.icon || manifest.logo, kinoBase),
+      version: String(manifest.version || ''),
+      builtin: false,
+      disabled: false,
+      allowLan: false,
+      hasCatalog,
+      // A live-only adapter is not queried for movie/episode sources.
+      hasStream: !hasLive || hasCatalog || caps.includes('resolve') || caps.includes('sources'),
+      hasSubtitles: false,
+      hasMeta: caps.includes('episodes'),
+      hasLive,
+      types: hasLive && !hasCatalog ? ['tv'] : hasLive ? ['movie', 'series', 'tv'] : ['movie', 'series'],
+      catalogs: [],
+      rawRepoBase: kinoBase,
+    },
+  };
+}
 
+function buildStremioPlugin(url: string, manifest: Record<string, unknown>): PluginInspectResult {
   const id = String(manifest.id || stremioBaseFromUrl(url));
   const name = String(manifest.name || id);
   const baseUrl = url.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/$/, '');
@@ -339,16 +405,6 @@ export async function inspectPlugin(rawInput: string): Promise<PluginInspectResu
       };
     });
 
-  const addonCatalogs = Array.isArray(manifest.addonCatalogs)
-    ? (manifest.addonCatalogs as Array<Record<string, unknown>>)
-    : [];
-  const isCollectionOnly =
-    addonCatalogs.length > 0 && !hasStream && !hasSubtitles && !hasMeta && catalogs.length === 0;
-  if (isCollectionOnly) {
-    const addons = await fetchStremioAddonCollection(baseUrl, addonCatalogs);
-    return { kind: 'collection', name, addons };
-  }
-
   return {
     kind: 'plugin',
     plugin: {
@@ -371,6 +427,45 @@ export async function inspectPlugin(rawInput: string): Promise<PluginInspectResu
       catalogs,
     },
   };
+}
+
+export async function inspectPlugin(rawInput: string): Promise<PluginInspectResult> {
+  const plan = classifyAddonInput(rawInput);
+  if (plan.kind === 'none') throw new Error('Ingresa un enlace o repositorio válido');
+  if (plan.kind === 'kino') return inspectKinoPlugin(plan.base);
+
+  const manifest = await getJson(plan.url, 0);
+  if (!manifest) {
+    if (plan.kind === 'site') {
+      const liveWeb = liveWebPluginFromUrl(withScheme(rawInput.trim()));
+      if (liveWeb) return { kind: 'plugin', plugin: liveWeb };
+    }
+    throw new Error('No se pudo leer el manifiesto de la fuente');
+  }
+
+  const resources = Array.isArray(manifest.resources) ? manifest.resources : [];
+  const hasCaps = (name: string) =>
+    resources.some((r) => (typeof r === 'string' ? r : String((r as Record<string, unknown>).name || '')) === name);
+  const addonCatalogs = Array.isArray(manifest.addonCatalogs)
+    ? (manifest.addonCatalogs as Array<Record<string, unknown>>)
+    : [];
+  const rawCatalogs = Array.isArray(manifest.catalogs) ? manifest.catalogs : [];
+  const hasCatalogDef = rawCatalogs.some(
+    (c) => c && typeof c === 'object' && (c as Record<string, unknown>).type && (c as Record<string, unknown>).id,
+  );
+  const isCollectionOnly =
+    addonCatalogs.length > 0 &&
+    !hasCaps('stream') &&
+    !hasCaps('subtitles') &&
+    !hasCaps('meta') &&
+    !hasCaps('catalog') &&
+    !hasCatalogDef;
+  if (isCollectionOnly) {
+    const baseUrl = plan.url.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/$/, '');
+    const addons = await fetchStremioAddonCollection(baseUrl, addonCatalogs);
+    return { kind: 'collection', name: String(manifest.name || manifest.id || ''), addons };
+  }
+  return buildStremioPlugin(plan.url, manifest);
 }
 
 function parseMetaSummary(raw: Record<string, unknown>, forceAnime: boolean): MediaItem | null {
@@ -666,9 +761,13 @@ async function loadFallbackTitleDetail(item: MediaItem): Promise<TitleDetail> {
   const data = await getJson(`${base}/meta/${reqType}/${encodeURIComponent(rawId)}.json`);
   const meta = (data?.meta as Record<string, unknown> | undefined) || null;
 
+  const metaImdbId = typeof meta?.imdb_id === 'string' && /^tt\d+$/.test(meta.imdb_id.trim()) ? meta.imdb_id.trim() : undefined;
+  const resolvedRawId = isKitsu && metaImdbId ? metaImdbId : rawId;
+
   const enrichedBase: MediaItem = meta
     ? {
         ...item,
+        id: isKitsu && metaImdbId ? `stremio:${metaImdbId}` : item.id,
         title: String(meta.name || item.title),
         year: String(meta.releaseInfo || meta.year || item.year).slice(0, 4),
         score: String(meta.imdbRating || item.score),
@@ -693,7 +792,7 @@ async function loadFallbackTitleDetail(item: MediaItem): Promise<TitleDetail> {
       const num = Number(v.episode ?? v.number ?? 0);
       if (!Number.isFinite(season) || season <= 0 || !Number.isFinite(num) || num <= 0) return null;
       return {
-        id: String(v.id || `${rawId}:${season}:${num}`),
+        id: isKitsu && metaImdbId ? `${metaImdbId}:${season}:${num}` : String(v.id || `${resolvedRawId}:${season}:${num}`),
         season,
         number: num,
         title: String(v.title || v.name || `Episodio ${num}`),
@@ -709,24 +808,30 @@ async function loadFallbackTitleDetail(item: MediaItem): Promise<TitleDetail> {
   const seasons = Array.from(new Set(episodes.map((e) => e.season))).sort((a, b) => a - b);
 
   // Related titles ("Quizás te guste")
-  const metaImdbId = typeof meta?.imdb_id === 'string' ? meta.imdb_id.trim() : undefined;
   const related = await loadFallbackRelated(enriched, reqType, metaImdbId);
 
   return { item: enriched, episodes: episodes.map((e, i) => sanitizeEpisode(e, i)), seasons, related };
 }
 
+export type StremioStream = Partial<StreamSource> & Pick<StreamSource, 'id' | 'addonId' | 'addonName'>;
+
+/** Slow scrapers (AnimES, etc.) get room to answer; progressive delivery hides the wait. */
+const STREAM_TIMEOUT_MS = 20_000;
+
 export async function fetchStremioStreams(
   item: MediaItem,
   episode: Episode | null,
   plugins: InstalledPlugin[],
-): Promise<Array<Partial<StreamSource> & Pick<StreamSource, 'id' | 'addonId' | 'addonName'>>> {
+  onPluginResult?: (plugin: InstalledPlugin, streams: StremioStream[]) => void,
+): Promise<StremioStream[]> {
   const rawId = item.id.replace(/^stremio:/, '');
   const streamId = episode
     ? episode.id.includes(':')
       ? episode.id
       : `${rawId}:${episode.season}:${episode.number}`
     : rawId;
-  const reqType = rawId.startsWith('kitsu:') || item.type !== 'movie' ? 'series' : 'movie';
+  // An anime movie (type === 'anime', episode === null, tt... id) must query /stream/movie/, not /stream/series/.
+  const reqType = episode !== null || rawId.startsWith('kitsu:') ? 'series' : 'movie';
   const encId = encodeURIComponent(streamId);
 
   const isDirectSource = (url: string) => /^magnet:\?/i.test(url) || /^https?:\/\/.+\.(mp4|mkv|webm|avi|mov|m4v|ts|m3u8)(\?|#|$)/i.test(url);
@@ -739,7 +844,7 @@ export async function fetchStremioStreams(
         const url = plugin.url;
         const isMagnet = /^magnet:\?/i.test(url);
         const infoHash = (isMagnet ? /btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})/i.exec(url)?.[1] : '') || '';
-        return [{
+        const rows: StremioStream[] = [{
           id: `${plugin.id}_direct`,
           addonId: plugin.id,
           addonName: plugin.name,
@@ -751,10 +856,14 @@ export async function fetchStremioStreams(
           trackers: [] as string[],
           headers: {} as Record<string, string>,
         }];
+        onPluginResult?.(plugin, rows);
+        return rows;
       }
-      const data = await getJson(`${plugin.baseUrl}/stream/${reqType}/${encId}.json`, 3 * 60_000);
+      // No Promise.race: getJson aborts its own request, so slow addons can't starve the fast ones
+      // and the partial answers are published as each plugin lands.
+      const data = await getJson(`${plugin.baseUrl}/stream/${reqType}/${encId}.json`, 3 * 60_000, STREAM_TIMEOUT_MS);
       const arr = Array.isArray(data?.streams) ? (data.streams as Array<Record<string, unknown>>) : [];
-      return arr
+      const rows: StremioStream[] = arr
         .map((s, idx) => {
           const url = String(s.url || '');
           const infoHash = String(s.infoHash || '');
@@ -780,6 +889,8 @@ export async function fetchStremioStreams(
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (rows.length > 0) onPluginResult?.(plugin, rows);
+      return rows;
     }),
   );
 
@@ -802,7 +913,7 @@ export async function fetchExternalSubtitles(
       ? episode.id
       : `${rawId}:${episode.season}:${episode.number}`
     : rawId;
-  const reqType = item.type === 'movie' ? 'movie' : 'series';
+  const reqType = episode !== null ? 'series' : 'movie';
   const encId = encodeURIComponent(subId);
 
   const subPlugins = plugins.filter((p) => !p.disabled && p.kind === 'stremio' && p.hasSubtitles && p.baseUrl);
@@ -909,23 +1020,19 @@ export async function searchAllCatalogs(
       }),
     ).then((b) => b.flat());
 
-  // TMDB first (via the core): real titles in Spanish with working posters, resolved to IMDb
-  // ids. Cinemeta's own search fills "the flash" with fan shows and dead artwork, so it is
-  // only the fallback when TMDB is unavailable or finds nothing.
-  const animeHits = kidsOnly
-    ? Promise.resolve<MediaItem[]>([])
-    : fetchBatch(urlsFor(clean).filter((u) => u.anime)).then((list) => list.filter((it) => titleMatchesQuery(it, clean)));
+  // 100 % TMDB search (via the core): real titles in Spanish with working posters, exact
+  // movie/series types, `isAnime` flag, and IMDb ids (no Kitsu duplicates or Japanese romaji).
+  // Cinemeta is only the fallback when TMDB is unavailable or finds nothing.
   const found = await desktopApi
     .tmdb<{ items?: Array<Record<string, unknown>> }>(`find:${clean}`)
     .then((r) => (r?.items || []).map((x) => kidsTmdbItem(x)).filter((x): x is MediaItem => x !== null))
     .catch(() => [] as MediaItem[]);
   if (found.length > 0) {
-    if (onPartial) onPartial(rankSearchResults(found, clean, kidsOnly));
-    return rankSearchResults([...found, ...(await animeHits)], clean, kidsOnly);
+    return rankSearchResults(found, clean, kidsOnly);
   }
 
-  // Fallback: Cinemeta + Kitsu, without the entries that have no artwork.
-  const basePromise = fetchBatch(urlsFor(clean)).then((list) => list.filter((it) => Boolean(it.poster)));
+  // Fallback: Cinemeta (movies + series), without entries that have no artwork.
+  const basePromise = fetchBatch(urlsFor(clean).filter((u) => !u.anime)).then((list) => list.filter((it) => Boolean(it.poster)));
   const tmdbPromise = desktopApi
     .tmdb<{ items?: Array<{ originalTitle?: string }> }>(`search:${clean}`)
     .then((tmdb) => {
@@ -948,17 +1055,6 @@ export async function searchAllCatalogs(
   if (!alt) return rank(base);
   const extra = (await fetchBatch(urlsFor(alt))).filter((it) => Boolean(it.poster));
   return rank([...base, ...extra]);
-}
-
-/** Kitsu's search matches loosely ("the flash" -> unrelated anime): keep titles that share the query. */
-function titleMatchesQuery(it: MediaItem, query: string): boolean {
-  const norm = (x: string) =>
-    x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const q = norm(query);
-  return [it.title, it.originalTitle || ''].some((t) => {
-    const n = norm(t);
-    return Boolean(n) && (n.includes(q) || q.includes(n));
-  });
 }
 
 function rankSearchResults(all: MediaItem[], clean: string, kidsOnly: boolean): MediaItem[] {

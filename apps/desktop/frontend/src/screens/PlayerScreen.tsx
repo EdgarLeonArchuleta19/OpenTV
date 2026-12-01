@@ -492,7 +492,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     awaitingPickRef.current = autoPick;
     const search = autoPick
       ? getSourceSearch(session.item, session.episode, pluginsRef.current)
-      : peekSourceSearch(session.item, session.episode);
+      : peekSourceSearch(session.item, session.episode, pluginsRef.current);
     if (!search) return;
     let alive = true;
     const isEpisode = Boolean(session.episode);

@@ -191,10 +191,6 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                   swapping ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
                 }`}
               >
-                <div className="text-[12.5px] font-bold tracking-[0.22em] text-fg/70 uppercase">
-                  {hero.type === 'movie' ? 'PELÍCULA' : 'SERIE'}
-                </div>
-
                 <h1
                   className={`font-display font-extrabold tracking-[-0.02em] text-fg drop-shadow-[0_4px_30px_rgba(0,0,0,0.45)] light:drop-shadow-none ${heroTitleClass}`}
                 >
@@ -208,7 +204,7 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                 )}
 
                 {hero.synopsis && (
-                  <p className="line-clamp-3 max-w-[620px] text-[15px] leading-[1.48] text-fg/82">
+                  <p className="line-clamp-2 max-w-[620px] text-[15px] leading-[1.48] text-fg/82">
                     {hero.synopsis}
                   </p>
                 )}
@@ -225,11 +221,10 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                     <span>Reproducir</span>
                   </button>
 
-                  {/* Solid fill of the old translucent grey (no backdrop blur over the moving artwork). */}
                   <button
                     type="button"
                     onClick={() => onOpenDetail(hero)}
-                    className="flex h-[50px] items-center gap-2.5 rounded-[10px] bg-[rgba(66,66,71,0.93)] px-6 text-[16.5px] font-bold text-fg transition duration-150 hover:-translate-y-0.5 hover:bg-[rgba(90,90,95,0.95)] light:bg-fg/[0.08] light:hover:bg-fg/15 cursor-pointer"
+                    className="flex h-[50px] items-center gap-2.5 rounded-[10px] border border-white/[0.14] bg-white/[0.13] px-6 text-[16.5px] font-bold text-fg backdrop-blur-md transition duration-150 hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
                   >
                     <Info className="h-5 w-5" />
                     <span>Más información</span>
@@ -239,18 +234,18 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                     type="button"
                     onClick={() => onToggleMyList(hero)}
                     title={heroInList ? 'Quitar de Mi lista' : 'Añadir a Mi lista'}
-                    className="flex h-[50px] w-[50px] items-center justify-center rounded-full bg-surface/50 text-fg shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.55)] transition duration-150 hover:-translate-y-0.5 hover:shadow-[inset_0_0_0_2px_#fff] light:shadow-[inset_0_0_0_1.5px_rgba(0,0,0,0.35)] light:hover:shadow-[inset_0_0_0_2px_#111114] cursor-pointer"
+                    className="flex h-[50px] w-[50px] items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg backdrop-blur-md transition duration-150 hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
                   >
                     {heroInList ? <Check className="h-5 w-5" /> : <BookmarkPlus className="h-5 w-5" />}
                   </button>
                 </div>
               </div>
 
-              {/* Exact 6 Horizontal Dash Indicators: moved/stretched with transforms only (no width animation). */}
+              {/* Minimalist 6 Horizontal Dash Indicators with generous invisible click hitbox. */}
               {heroItems.length > 1 && (
-                <div className="shrink-0 pb-2">
+                <div className="shrink-0 pb-1">
                   <div
-                    className="relative h-[4px]"
+                    className="relative h-[28px]"
                     style={{ width: heroItems.length * (DOT_W + DOT_GAP) - DOT_GAP + (DOT_ACTIVE_W - DOT_W) }}
                   >
                     {heroItems.map((it, i) => {
@@ -265,12 +260,16 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                           style={{
                             width: DOT_ACTIVE_W,
                             transform: `translateX(${x}px) scaleX(${active ? 1 : DOT_W / DOT_ACTIVE_W})`,
-                            ...(active ? { backgroundColor: 'var(--ot-accent)' } : null),
                           }}
-                          className={`absolute top-0 left-0 h-[4px] origin-left rounded-full transition-[transform,background-color] duration-300 cursor-pointer ${
-                            active ? '' : 'bg-fg/30 hover:bg-fg/60'
-                          }`}
-                        />
+                          className="group/dot absolute top-0 left-0 flex h-[28px] origin-left items-center transition-transform duration-300 cursor-pointer"
+                        >
+                          <span
+                            style={active ? { backgroundColor: 'var(--ot-accent)' } : undefined}
+                            className={`block h-[4px] w-full rounded-full transition-colors duration-300 ${
+                              active ? '' : 'bg-fg/30 group-hover/dot:bg-fg/60'
+                            }`}
+                          />
+                        </button>
                       );
                     })}
                   </div>

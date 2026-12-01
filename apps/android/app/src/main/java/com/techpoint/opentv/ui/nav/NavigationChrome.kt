@@ -368,8 +368,8 @@ fun TvTopBar(
             Icon(
                 imageVector = Icons.Rounded.Wifi,
                 contentDescription = null,
-                tint = if (OpenTvColors.isLight) OpenTvColors.fg(0.85f) else Color(0xFFD8D8D8),
-                modifier = Modifier.size(15.dp),
+                tint = OpenTvColors.Content,
+                modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(13.5.dp))
             TvClockText(fontSize = 17f)
@@ -387,7 +387,18 @@ private fun TvTopIcon(icon: ImageVector, description: String, onClick: () -> Uni
         modifier = modifier
             .size(30.dp)
             .clip(CircleShape)
-            .background(if (focused) ui.accent.color else OpenTvColors.fg(0.078f))
+            .background(
+                when {
+                    focused -> ui.accent.color
+                    OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
+                    else -> Color(0x22FFFFFF)
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = if (focused) ui.accent.color else OpenTvColors.fg(0.14f),
+                shape = CircleShape,
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Icon(
@@ -500,8 +511,8 @@ fun OpenTvTopBar(
                     Icon(
                         imageVector = Icons.Rounded.Wifi,
                         contentDescription = null,
-                        tint = OpenTvColors.TextSecondary,
-                        modifier = Modifier.size(16.dp),
+                        tint = OpenTvColors.Content,
+                        modifier = Modifier.size(20.dp),
                     )
                     TvClockText()
                 }

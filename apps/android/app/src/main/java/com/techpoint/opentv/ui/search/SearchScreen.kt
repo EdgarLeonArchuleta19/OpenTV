@@ -62,6 +62,7 @@ import com.techpoint.opentv.core.addons.SectionContent
 import com.techpoint.opentv.core.addons.StremioClient
 import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.MediaItem
+import com.techpoint.opentv.core.ranking.SourceRanker
 import com.techpoint.opentv.service.RustServiceBridge
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -73,6 +74,7 @@ import com.techpoint.opentv.ui.components.OpenTvChip
 import com.techpoint.opentv.ui.components.OpenTvImage
 import com.techpoint.opentv.ui.components.OpenTvPrimaryButton
 import com.techpoint.opentv.ui.components.OpenTvRoundIconButton
+import com.techpoint.opentv.ui.components.PickerSelect
 import com.techpoint.opentv.ui.components.PosterCard
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
@@ -134,10 +136,27 @@ fun SearchScreen(
     var listMode by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var presetResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var popular by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var loadingPreset by remember { mutableStateOf(false) }
     val presets = remember(kidsOnly) { if (kidsOnly) KIDS_SEARCH_PRESETS else SEARCH_PRESETS }
     val activePreset = remember(presets, activePresetId) { presets.firstOrNull { it.id == activePresetId } }
+
+    LaunchedEffect(kidsOnly) {
+        val lists = if (kidsOnly) listOf("kids-movies", "kids-series") else listOf("cat:movie:trending:week", "cat:tv:trending:week")
+        popular = coroutineScope {
+            lists.map { list ->
+                async {
+                    runCatching {
+                        val res = RustServiceBridge.callRpc("tmdb", buildJsonObject { put("list", list) })
+                        MetaJson.arr(res["items"]).mapNotNull { el ->
+                            (el as? JsonObject)?.let { SectionContent.kidsTmdbItem(it, "Popular") }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten().distinctBy { it.id }.take(12)
+        }
+    }
 
     LaunchedEffect(activePreset, submitted) {
         val p = activePreset
@@ -177,8 +196,8 @@ fun SearchScreen(
         onAddRecent(clean)
     }
 
-    fun selectPreset(id: String) {
-        if (activePresetId == id) {
+    fun selectPreset(id: String?) {
+        if (id == null || id == "all") {
             activePresetId = null
             presetResults = emptyList()
             return
@@ -190,6 +209,62 @@ fun SearchScreen(
             submitted = ""
             results = emptyList()
         }
+    }
+
+    val typeOptions = remember(kidsOnly) {
+        buildList {
+            add(SourceRanker.PickerOption("all", "Todo", -1))
+            add(SourceRanker.PickerOption("movie", "Películas", -1))
+            add(SourceRanker.PickerOption("series", "Series", -1))
+            if (!kidsOnly) add(SourceRanker.PickerOption("anime", "Anime", -1))
+        }
+    }
+    val genreOptions = remember {
+        buildList {
+            add(SourceRanker.PickerOption("all", "Todos", -1))
+            SEARCH_PRESETS.filter { !it.isTime }.forEach { add(SourceRanker.PickerOption(it.id, it.label, -1)) }
+        }
+    }
+    val timeOptions = remember {
+        buildList {
+            add(SourceRanker.PickerOption("all", "Todas", -1))
+            SEARCH_PRESETS.filter { it.isTime }.forEach { add(SourceRanker.PickerOption(it.id, it.label, -1)) }
+        }
+    }
+    val selectedGenre = if (activePreset != null && !activePreset.isTime && !kidsOnly) activePreset.id else "all"
+    val selectedTime = if (activePreset != null && activePreset.isTime && !kidsOnly) activePreset.id else "all"
+    val anyFilter = filter != "all" || activePreset != null
+
+    fun handleTypeChange(next: String) {
+        filter = next
+        if (kidsOnly) {
+            when (next) {
+                "movie" -> selectPreset("k_movies")
+                "series" -> selectPreset("k_series")
+                else -> selectPreset(null)
+            }
+        }
+    }
+
+    fun handleGenreChange(id: String) {
+        if (id == "all") {
+            if (activePreset != null && !activePreset.isTime) selectPreset(null)
+        } else {
+            selectPreset(id)
+        }
+    }
+
+    fun handleTimeChange(id: String) {
+        if (id == "all") {
+            if (activePreset != null && activePreset.isTime) selectPreset(null)
+        } else {
+            selectPreset(id)
+        }
+    }
+
+    fun clearFilters() {
+        filter = "all"
+        selectPreset(null)
     }
 
     fun changeQuery(text: String) {
@@ -240,15 +315,19 @@ fun SearchScreen(
             onSubmit = ::submit,
             results = filtered,
             loading = isBusy,
-            filter = filter,
-            onFilterChange = { filter = it },
-            presets = presets.map { it.id to it.label },
-            activePresetId = activePresetId,
+            typeOptions = typeOptions,
+            genreOptions = if (kidsOnly) emptyList() else genreOptions,
+            timeOptions = if (kidsOnly) emptyList() else timeOptions,
+            selectedType = filter,
+            selectedGenre = selectedGenre,
+            selectedTime = selectedTime,
+            anyFilter = anyFilter,
             activePresetLabel = activePreset?.label,
-            onSelectPreset = ::selectPreset,
-            kidsOnly = kidsOnly,
-            recentSearches = recentSearches,
-            onClearRecent = onClearRecent,
+            onSelectType = ::handleTypeChange,
+            onSelectGenre = ::handleGenreChange,
+            onSelectTime = ::handleTimeChange,
+            onClearFilters = ::clearFilters,
+            popular = popular,
             onOpenDetail = onOpenDetail,
         )
         return
@@ -314,13 +393,25 @@ fun SearchScreen(
         }
 
         Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(presets, key = { it.id }) { p ->
-                OpenTvChip(
-                    label = p.label,
-                    selected = activePresetId == p.id,
-                    onClick = { selectPreset(p.id) },
-                )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item(key = "sel_type") {
+                PickerSelect("Tipo", filter, typeOptions, ::handleTypeChange)
+            }
+            if (!kidsOnly) {
+                item(key = "sel_genre") {
+                    PickerSelect("Género", selectedGenre, genreOptions, ::handleGenreChange)
+                }
+                item(key = "sel_time") {
+                    PickerSelect("Duración", selectedTime, timeOptions, ::handleTimeChange)
+                }
+            }
+            if (anyFilter) {
+                item(key = "sel_clear") {
+                    OpenTvChip(label = "Quitar filtros", selected = false, onClick = ::clearFilters)
+                }
             }
         }
 
@@ -329,24 +420,25 @@ fun SearchScreen(
         Spacer(Modifier.height(12.dp))
 
         if (!showingResults) {
-            if (recentSearches.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Búsquedas recientes", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Limpiar",
-                        color = OpenTvColors.TextMuted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable(onClick = onClearRecent),
-                    )
-                }
+            if (popular.isNotEmpty()) {
+                Text(
+                    text = "Búsqueda popular",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = OpenTvColors.Content,
+                )
                 Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(recentSearches) { rec ->
-                        OpenTvChip(label = rec, selected = false, onClick = { submit(rec) })
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 112.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 36.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(popular, key = { it.id }) { item ->
+                        PosterCard(
+                            item = item,
+                            onClick = { onOpenDetail(item) },
+                        )
                     }
                 }
             } else {
@@ -379,20 +471,6 @@ fun SearchScreen(
                 ) {
                     ViewModePill("Cuadrícula", Icons.Rounded.GridView, !listMode) { listMode = false }
                     ViewModePill("Lista", Icons.AutoMirrored.Rounded.ViewList, listMode) { listMode = true }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val opts = buildList {
-                    add("all" to "Todo")
-                    add("movie" to "Películas")
-                    add("series" to "Series")
-                    if (!kidsOnly) add("anime" to "Anime")
-                }
-                items(opts) { (id, label) ->
-                    OpenTvChip(label = label, selected = filter == id, onClick = { filter = id })
                 }
             }
 

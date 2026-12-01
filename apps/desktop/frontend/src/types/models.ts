@@ -229,6 +229,8 @@ export interface WatchProgress {
 export interface SourcePrefs {
   langs: string[];
   quality: 'auto' | '4K' | '1080p' | '720p' | 'SD';
+  /** Off by default: 4K/2160p sources are dropped completely unless the viewer enables this. */
+  allow4k?: boolean;
   exclude: string[];
   minSeeds: number;
   maxMovieGb: number;

@@ -46,11 +46,12 @@ class PlaybackProfileTest {
             StreamSource(id = "fhd", addonId = "a", addonName = "A", title = "Movie 1080p Latino", url = "https://x/2"),
             StreamSource(id = "hd", addonId = "a", addonName = "A", title = "Movie 720p Latino", url = "https://x/3"),
         )
-        assertEquals("fhd", SourceRanker.rank(sources, prefs, caps4k, env = shield).first().id)
+        assertEquals(listOf("fhd", "hd"), SourceRanker.rank(sources, prefs, caps4k, env = shield).map { it.id })
+        assertEquals(emptyList<String>(), SourceRanker.rank(listOf(sources.first()), prefs, caps4k, env = shield).map { it.id })
         assertEquals("hd", SourceRanker.rank(sources, prefs, DeviceMediaCaps(), isLowMemory = true, env = fireTvStick1Gb).first().id)
         assertEquals("hd", SourceRanker.rank(sources, prefs, caps4k, env = capableSlowNet).first().id)
-        // Manual override still wins.
-        assertEquals("uhd", SourceRanker.rank(sources, prefs.copy(quality = "4K"), caps4k, env = fireTvStick1Gb).first().id)
+        // Manual 4K override applies only when allow4k is explicitly enabled.
+        assertEquals("uhd", SourceRanker.rank(sources, prefs.copy(quality = "4K", allow4k = true), caps4k, env = fireTvStick1Gb).first().id)
         assertEquals("1080p", SourceRanker.effectiveTarget(prefs.copy(quality = "1080p"), fireTvStick1Gb))
     }
 }

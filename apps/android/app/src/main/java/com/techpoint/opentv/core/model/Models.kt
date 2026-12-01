@@ -277,6 +277,8 @@ fun List<WatchProgress>.continueWatchingRow(): List<WatchProgress> =
 data class SourcePrefs(
     val langs: List<String> = listOf("latino", "castellano"),
     val quality: String = "auto", // "auto" | "4K" | "1080p" | "720p" | "SD"
+    /** Off by default: 4K/2160p sources are dropped completely unless the viewer enables this. */
+    val allow4k: Boolean = false,
     val exclude: List<String> = emptyList(),
     val minSeeds: Int = 0,
     val maxMovieGb: Double = 0.0,

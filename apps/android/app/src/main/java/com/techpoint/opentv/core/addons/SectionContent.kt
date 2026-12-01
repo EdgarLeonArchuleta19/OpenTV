@@ -22,8 +22,15 @@ import java.util.Locale
 object SectionContent {
     const val KIDS_MOVIES_POPULAR = "kids-movies-popular"
     const val KIDS_MOVIES_ANIMATED = "kids-movies-animated"
+    const val KIDS_MOVIES_TOP = "kids-movies-top"
+    const val KIDS_MOVIES_ADVENTURE = "kids-movies-adventure"
+    const val KIDS_MOVIES_COMEDY = "kids-movies-comedy"
+    const val KIDS_MOVIES_FANTASY = "kids-movies-fantasy"
+    const val KIDS_MOVIES_MUSIC = "kids-movies-music"
+    const val KIDS_MOVIES_SHORT = "kids-movies-short"
     const val KIDS_TV_POPULAR = "kids-tv-popular"
     const val KIDS_TV_TOP = "kids-tv-top"
+    const val KIDS_TV_ANIMATED = "kids-tv-animated"
     const val ANIME_SEASON = "anime-season"
 
     private val IMDB_ID = Regex("^tt\\d{5,}$")
@@ -47,6 +54,7 @@ object SectionContent {
         val title = raw.text("title")
         if (!IMDB_ID.matches(imdb) || title.isEmpty()) return null
         val original = raw.text("original")
+        val isCoreAnime = (raw["isAnime"] as? JsonPrimitive)?.contentOrNull == "true"
         return MediaItem(
             id = "stremio:$imdb",
             type = if (raw.text("kind") == "tv") "series" else "movie",
@@ -59,7 +67,7 @@ object SectionContent {
             poster = raw.text("poster"),
             backdrop = raw.text("backdrop"),
             catalogRow = rowTitle,
-            isAnime = anime,
+            isAnime = anime || isCoreAnime,
         )
     }
 

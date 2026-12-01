@@ -114,31 +114,33 @@ describe('sectionRowSpecs', () => {
       ['Comedia', 'cat:tv:genre:35'],
     ]);
     expect(sectionRowSpecs('movies', '2026-11-30')).toHaveLength(9);
-    expect(sectionRowSpecs('kids').map((r) => r.lists[0])).toEqual([
+    const kids = sectionRowSpecs('kids', '2026-11-30');
+    expect(kids).toHaveLength(7);
+    expect(kids.slice(0, 5).map((r) => r.lists[0])).toEqual([
       'kids-movies-popular',
       'kids-tv-popular',
       'kids-movies-animated',
       'kids-tv-top',
+      'kids-movies-top',
     ]);
+    expect(kids.slice(5).every((r) => r.lists[0].startsWith('kids-'))).toBe(true);
     const anime = sectionRowSpecs('anime', '2026-11-30');
     expect(anime).toHaveLength(7);
     expect(anime.slice(0, 4).map((r) => r.lists)).toEqual([
-      ['anime:season', 'anime-season'],
+      ['anime:season'],
       ['anime:airing'],
       ['anime:popular'],
       ['anime:top'],
     ]);
     expect(anime[6].lists).toEqual(['anime:movies']);
     expect(sectionRowSpecs('live')).toEqual([]);
-    for (const section of ['home', 'movies', 'series', 'kids', 'anime'] as const) {
+    for (const section of ['home', 'movies', 'series', 'kids'] as const) {
       for (const row of sectionRowSpecs(section)) {
-        // "Películas de anime" is TMDB-only (no Kitsu twin).
-        if (row.id === 'a_movies') continue;
-        expect(row.url).toMatch(/^https:\/\/(v3-cinemeta\.strem\.io|anime-kitsu\.strem\.fun)\/catalog\//);
+        expect(row.url).toMatch(/^https:\/\/v3-cinemeta\.strem\.io\/catalog\//);
       }
     }
-    // Anime never falls back to Cinemeta; the other sections never to Kitsu.
-    expect(sectionRowSpecs('anime').every((r) => !r.url || r.url.includes('anime-kitsu'))).toBe(true);
+    // Anime is 100 % TMDB (no Cinemeta or Kitsu fallback URLs).
+    expect(sectionRowSpecs('anime').every((r) => !r.url)).toBe(true);
     expect(sectionRowSpecs('movies').every((r) => r.url.includes('cinemeta'))).toBe(true);
   });
 });

@@ -588,7 +588,7 @@ private fun SettingsDetailPanel(
             item(key = "stats") {
                 val nList = bucket.myList.size
                 val nFav = bucket.favorites.size
-                val nSeen = bucket.watchProgress.size
+                val nSeen = remember(bucket.watchProgress) { bucket.watchProgress.distinctBy { it.itemId }.size }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                     AccountStat(nList, if (nList == 1) "Título en Mi lista" else "Títulos en Mi lista", Modifier.weight(1f))
                     AccountStat(nFav, if (nFav == 1) "Favorito" else "Favoritos", Modifier.weight(1f))
@@ -657,7 +657,13 @@ private fun SettingsDetailPanel(
         // "Borrar historial", poster grid. TV removes a title with a long OK press.
         "history" -> {
             val shownTab = listTab
-            val historyItems = remember(bucket.watchProgress) { bucket.watchProgress.map { it.asListItem() } }
+            // One entry per title (latest watched episode for series/anime).
+            val historyItems = remember(bucket.watchProgress) {
+                bucket.watchProgress
+                    .sortedByDescending { it.updatedAt }
+                    .distinctBy { it.itemId }
+                    .map { it.asListItem() }
+            }
             val items = when (shownTab) {
                 "favs" -> bucket.favorites
                 "history" -> historyItems
@@ -692,7 +698,7 @@ private fun SettingsDetailPanel(
                         Box(Modifier.focusRequester(tabsFocus)) {
                             SetSubTabs(
                                 tabs = buildList {
-                                    add("history" to "Historial (${bucket.watchProgress.size})")
+                                    add("history" to "Historial (${historyItems.size})")
                                     add("mylist" to "Mi lista (${bucket.myList.size})")
                                     add("favs" to "Favoritos (${bucket.favorites.size})")
                                 },
@@ -844,15 +850,33 @@ private fun SettingsDetailPanel(
                 } else {
                     item(key = "play_quality") {
                         SetGroup("Vídeo") {
-                            val ids = listOf("auto", "4K", "1080p", "720p", "SD")
+                            val allow4k = appState.sourcePrefs.allow4k
+                            val ids = if (allow4k) listOf("auto", "4K", "1080p", "720p", "SD") else listOf("auto", "1080p", "720p", "SD")
+                            val labels = if (allow4k) listOf("Auto", "4K", "1080p", "720p", "SD") else listOf("Auto", "1080p", "720p", "SD")
                             SetRow(
                                 name = "Calidad preferida",
                                 divider = false,
                             ) {
                                 SetSeg(
-                                    options = listOf("Auto", "4K", "1080p", "720p", "SD"),
+                                    options = labels,
                                     selected = ids.indexOf(appState.sourcePrefs.quality).coerceAtLeast(0),
                                     onSelect = { i -> onUpdateSourcePrefs { it.copy(quality = ids[i]) } },
+                                )
+                            }
+                            SetRow(
+                                name = "Buscar contenido 4K",
+                            ) {
+                                SetSeg(
+                                    options = listOf("No", "Sí"),
+                                    selected = if (allow4k) 1 else 0,
+                                    onSelect = { i ->
+                                        onUpdateSourcePrefs {
+                                            it.copy(
+                                                allow4k = i == 1,
+                                                quality = if (i == 0 && it.quality == "4K") "auto" else it.quality,
+                                            )
+                                        }
+                                    },
                                 )
                             }
                             SetRow(

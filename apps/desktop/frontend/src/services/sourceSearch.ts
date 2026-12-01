@@ -21,7 +21,12 @@ export interface SourceSearchState {
 }
 
 export interface SourceFetchers {
-  stremio: (item: MediaItem, ep: Episode | null, plugins: InstalledPlugin[]) => Promise<RawSource[]>;
+  stremio: (
+    item: MediaItem,
+    ep: Episode | null,
+    plugins: InstalledPlugin[],
+    onPluginResult?: (plugin: InstalledPlugin, streams: RawSource[]) => void,
+  ) => Promise<RawSource[]>;
   js: (
     item: MediaItem,
     ep: Episode | null,
@@ -41,7 +46,7 @@ const defaultFetchers: SourceFetchers = {
   now: () => Date.now(),
 };
 
-const STREMIO_TIMEOUT_MS = 8_000;
+const STREMIO_TIMEOUT_MS = 12_000;
 const JS_TIMEOUT_MS = 70_000;
 const CACHE_TTL_MS = 3 * 60_000;
 
@@ -79,10 +84,20 @@ export class SourceSearch {
       stremioDoneAt: 0,
     };
 
-    void withTimeout(fetchers.stremio(item, episode, plugins), STREMIO_TIMEOUT_MS, [] as RawSource[]).then((list) => {
+    let streamed = false;
+    void withTimeout(
+      fetchers.stremio(item, episode, plugins, (_plugin, streams) => {
+        if (streams.length === 0) return;
+        streamed = true;
+        this.update((s) => ({ ...s, raw: [...s.raw, ...streams] }));
+      }),
+      STREMIO_TIMEOUT_MS,
+      [] as RawSource[],
+    ).then((list) => {
+      // The callback already published every non-empty plugin batch; only fill in a silent run.
       this.update((s) => ({
         ...s,
-        raw: [...s.raw, ...list],
+        raw: streamed ? s.raw : [...s.raw, ...list],
         stremioDone: true,
         stremioDoneAt: this.fetchers.now(),
       }));
@@ -130,8 +145,15 @@ export class SourceSearch {
 
 const registry = new Map<string, SourceSearch>();
 
-export function sourceSearchKey(item: MediaItem, episode: Episode | null): string {
-  return `${item.id}_${episode?.id || 'movie'}`;
+export function sourceSearchKey(item: MediaItem, episode: Episode | null, plugins?: InstalledPlugin[]): string {
+  const activeSig = plugins
+    ? plugins
+        .filter((p) => !p.disabled && (p.hasStream || p.kind === 'kino-js'))
+        .map((p) => p.id)
+        .sort()
+        .join(',')
+    : '';
+  return `${item.id}_${episode?.id || 'movie'}_${activeSig}`;
 }
 
 function usable(search: SourceSearch | undefined, now: number): search is SourceSearch {
@@ -141,8 +163,8 @@ function usable(search: SourceSearch | undefined, now: number): search is Source
 }
 
 /** The running (or recently finished, non-empty) search for this title, if any. */
-export function peekSourceSearch(item: MediaItem, episode: Episode | null): SourceSearch | null {
-  const found = registry.get(sourceSearchKey(item, episode));
+export function peekSourceSearch(item: MediaItem, episode: Episode | null, plugins?: InstalledPlugin[]): SourceSearch | null {
+  const found = registry.get(sourceSearchKey(item, episode, plugins));
   return usable(found, Date.now()) ? found : null;
 }
 
@@ -153,7 +175,7 @@ export function getSourceSearch(
   plugins: InstalledPlugin[],
   fetchers: SourceFetchers = defaultFetchers,
 ): SourceSearch {
-  const key = sourceSearchKey(item, episode);
+  const key = sourceSearchKey(item, episode, plugins);
   const found = registry.get(key);
   if (usable(found, fetchers.now())) return found;
   const search = new SourceSearch(item, episode, plugins, fetchers);

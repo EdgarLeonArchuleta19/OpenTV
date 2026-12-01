@@ -56,6 +56,7 @@ function defaultState(): PersistedState {
     sourcePrefs: {
       langs: ['latino', 'castellano'],
       quality: 'auto',
+      allow4k: false,
       exclude: [],
       minSeeds: 0,
       maxMovieGb: 0,

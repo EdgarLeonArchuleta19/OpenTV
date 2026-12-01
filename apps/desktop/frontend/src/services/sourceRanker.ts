@@ -506,7 +506,9 @@ const QUALITY_POINTS: Record<SourcePrefs['quality'] & string, Record<StreamSourc
 
 /** The quality the ranker aims for: the viewer's choice, or the device/network rule when "auto". */
 export function effectiveTargetQuality(prefs: SourcePrefs, env?: PlaybackEnv): Exclude<SourcePrefs['quality'], 'auto'> {
-  return prefs.quality === 'auto' ? autoTargetQuality(env ?? detectPlaybackEnv()) : prefs.quality;
+  if (prefs.quality === 'auto') return autoTargetQuality(env ?? detectPlaybackEnv());
+  if (prefs.quality === '4K' && !prefs.allow4k) return '1080p';
+  return prefs.quality;
 }
 
 export function rankSources(
@@ -523,9 +525,12 @@ export function rankSources(
   const isAuto = prefs.quality === 'auto';
   const points = QUALITY_POINTS[target];
   const enriched = sources.map(enrichSource);
+  // 4K is disabled by default: drop every 4K/2160p source before ranking or fallback.
+  const allowed = prefs.allow4k ? enriched : enriched.filter((s) => s.quality !== '4K');
+  if (allowed.length === 0) return [];
   // Quality gate: no dead / CAM / duplicate torrents. If that would leave nothing at all,
   // the best few of the dropped torrents are still offered instead of an empty list.
-  const { kept, dropped } = splitTorrentQuality(enriched);
+  const { kept, dropped } = splitTorrentQuality(allowed);
   const healthy = kept.length > 0 ? kept : dropped;
   const filtered = healthy.filter((s) => {
     if (s.is3d) return false;

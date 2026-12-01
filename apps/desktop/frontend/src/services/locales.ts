@@ -80,7 +80,7 @@ export function formatHeroMeta(item: MediaItem): string {
   if (Number.isFinite(sc) && sc > 0) bits.push(`★ ${sc.toFixed(1)}`);
   const yr = /\d{4}/.exec(item.year || '');
   if (yr) bits.push(yr[0]);
-  bits.push(item.type === 'movie' ? 'Película' : 'Serie');
+  bits.push(item.isAnime || item.type === 'anime' ? 'Anime' : item.type === 'movie' ? 'Película' : 'Serie');
   if (item.type === 'movie' && item.duration && item.duration !== '—') {
     const dur = formatDuration(item.duration);
     if (dur) bits.push(dur);

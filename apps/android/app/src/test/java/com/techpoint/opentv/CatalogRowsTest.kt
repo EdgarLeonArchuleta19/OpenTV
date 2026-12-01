@@ -68,7 +68,7 @@ class CatalogRowsTest {
     fun `anime rows try TMDB then the Kitsu season list`() {
         val anime = CatalogRows.specs("anime", "2026-11-30")
         assertEquals(7, anime.size)
-        assertEquals(listOf("anime:season", SectionContent.ANIME_SEASON), anime.first().lists)
+        assertEquals(listOf("anime:season"), anime.first().lists)
         assertEquals(
             listOf("anime:season", "anime:airing", "anime:popular", "anime:top"),
             anime.take(4).map { it.lists.first() },
@@ -83,16 +83,19 @@ class CatalogRowsTest {
 
     @Test
     fun `kids rows keep their all-ages lists and fallback titles`() {
-        val kids = CatalogRows.specs("kids")
+        val kids = CatalogRows.specs("kids", "2026-11-30")
+        assertEquals(7, kids.size)
         assertEquals(
             listOf(
                 SectionContent.KIDS_MOVIES_POPULAR,
                 SectionContent.KIDS_TV_POPULAR,
                 SectionContent.KIDS_MOVIES_ANIMATED,
                 SectionContent.KIDS_TV_TOP,
+                SectionContent.KIDS_MOVIES_TOP,
             ),
-            kids.map { it.lists.single() },
+            kids.take(5).map { it.lists.single() },
         )
+        assertTrue(kids.drop(5).all { it.lists.single().startsWith("kids-") })
         assertTrue(kids.all { it.fallbackTitle != null && it.url.contains("genre=Family") })
     }
 

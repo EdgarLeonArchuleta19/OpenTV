@@ -435,9 +435,12 @@ object SourceRanker {
         val target = effectiveTarget(prefs, env)
         val budgetMbps = bitrateBudgetMbps(env)
         val enriched = sources.map(::enrich)
+        // 4K is disabled by default: drop every 4K/2160p source before ranking or fallback.
+        val allowed = if (prefs.allow4k) enriched else enriched.filter { it.quality != "4K" }
+        if (allowed.isEmpty()) return emptyList()
         // Quality gate: no dead / CAM / duplicate torrents. If that would leave nothing at all,
         // the best few of the dropped torrents are still offered instead of an empty list.
-        val split = splitTorrentQuality(enriched)
+        val split = splitTorrentQuality(allowed)
         val healthy = split.kept.ifEmpty { split.dropped }
         val filtered = healthy.filter { s ->
             if (s.is3d) return@filter false
@@ -687,7 +690,8 @@ object SourceRanker {
     /** The viewer's quality, or the device/network rule ([PlaybackProfile.autoTarget]) when "auto". */
     fun effectiveTarget(prefs: SourcePrefs, env: PlaybackEnv = PlaybackProfile.current): String =
         when (prefs.quality) {
-            "4K", "1080p", "720p", "SD" -> prefs.quality
+            "4K" -> if (prefs.allow4k) "4K" else "1080p"
+            "1080p", "720p", "SD" -> prefs.quality
             else -> PlaybackProfile.autoTarget(env)
         }
 

@@ -62,15 +62,17 @@ describe('rankSources quality target', () => {
     { id: 'hd', addonId: 'a', addonName: 'A', title: 'Movie 720p Latino', url: 'https://x/3' },
   ];
 
-  it('auto picks Full HD on a capable PC and HD on a weak one, never 4K', () => {
-    expect(rankSources(sources, PREFS, false, GOOD_PC)[0].id).toBe('fhd');
+  it('drops 4K completely by default and auto picks Full HD on a capable PC / HD on a weak one', () => {
+    expect(rankSources(sources, PREFS, false, GOOD_PC).map((s) => s.id)).toEqual(['fhd', 'hd']);
     expect(rankSources(sources, PREFS, false, WEAK_PC)[0].id).toBe('hd');
     expect(rankSources(sources, PREFS, false, SLOW_NET)[0].id).toBe('hd');
-    expect(rankSources(sources, PREFS, false, GOOD_PC).map((s) => s.id).indexOf('uhd')).toBe(2);
+    expect(rankSources([sources[0]], PREFS, false, GOOD_PC)).toEqual([]);
+    expect(rankSources(sources, { ...PREFS, allow4k: true }, false, GOOD_PC).map((s) => s.id).indexOf('uhd')).toBe(2);
   });
 
-  it('keeps the manual override', () => {
-    expect(rankSources(sources, { ...PREFS, quality: '4K' }, false, WEAK_PC)[0].id).toBe('uhd');
+  it('keeps the manual override when 4K is explicitly enabled', () => {
+    expect(rankSources(sources, { ...PREFS, quality: '4K', allow4k: true }, false, WEAK_PC)[0].id).toBe('uhd');
+    expect(rankSources(sources, { ...PREFS, quality: '4K', allow4k: false }, false, GOOD_PC).map((s) => s.id)).toEqual(['fhd', 'hd']);
     expect(rankSources(sources, { ...PREFS, quality: '720p' }, false, GOOD_PC)[0].id).toBe('hd');
     expect(effectiveTargetQuality({ ...PREFS, quality: '1080p' }, WEAK_PC)).toBe('1080p');
     expect(effectiveTargetQuality(PREFS, WEAK_PC)).toBe('720p');

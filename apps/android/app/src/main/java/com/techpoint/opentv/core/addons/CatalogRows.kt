@@ -181,29 +181,39 @@ object CatalogRows {
             }
             // Rule: Kids = all-ages ratings (MX "AA"/"A", US "G"/"PG" fallback; TV needs the Kids
             // genre) from TMDB; without a TMDB key, Cinemeta's Family genre (never general Animation).
-            "kids" -> listOf(
-                CatalogSpec("k_movies", "Películas para todos", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_POPULAR), "Películas familiares"),
-                CatalogSpec("k_series", "Series infantiles", cin("series/top/genre=Family"), listOf(SectionContent.KIDS_TV_POPULAR), "Series para toda la familia"),
-                CatalogSpec("k_animated", "Animadas para niños", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_ANIMATED), "Favoritas de la familia"),
-                CatalogSpec("k_series_top", "Las favoritas de los niños", cin("series/imdbRating/genre=Family"), listOf(SectionContent.KIDS_TV_TOP), "Series favoritas de la familia"),
-            )
-            // Rule: Anime rows only hold anime. TMDB lists first (IMDb ids, Spanish text); then the
-            // Kitsu season list / Kitsu plugin catalogs (`kitsu:` ids) as hidden fallbacks.
-            "anime" -> {
+            "kids" -> {
                 val rotating = listOf(
-                    CatalogSpec("a_action", "Acción y aventura", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Action.json", listOf("anime:action")),
-                    CatalogSpec("a_classics", "Clásicos del anime", "$KITSU/catalog/anime/kitsu-anime-rating.json", listOf("anime:classics")),
-                    CatalogSpec("a_scifi", "Fantasía y ciencia ficción", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Fantasy.json", listOf("anime:scifi")),
-                    CatalogSpec("a_comedy", "Comedia anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Comedy.json", listOf("anime:comedy")),
-                    CatalogSpec("a_drama", "Drama anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Drama.json", listOf("anime:drama")),
-                    CatalogSpec("a_romance", "Romance anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Romance.json", listOf("anime:romance")),
-                    CatalogSpec("a_mystery", "Misterio y thriller anime", "$KITSU/catalog/anime/kitsu-anime-popular/genre=Mystery.json", listOf("anime:mystery")),
+                    CatalogSpec("k_adventure", "Aventuras en familia", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_ADVENTURE), "Aventuras familiares"),
+                    CatalogSpec("k_comedy", "Comedias para reír juntos", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_COMEDY), "Comedias familiares"),
+                    CatalogSpec("k_fantasy", "Magia y fantasía", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_FANTASY), "Fantasía familiar"),
+                    CatalogSpec("k_music", "Musicales y canciones", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_MUSIC), "Musicales en familia"),
+                    CatalogSpec("k_short", "Cortas · ≤ 90 min", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_SHORT), "Películas cortas"),
+                    CatalogSpec("k_tv_anim", "Caricaturas y animación", cin("series/top/genre=Family"), listOf(SectionContent.KIDS_TV_ANIMATED), "Series animadas familiares"),
                 )
                 listOf(
-                    CatalogSpec("a_season", "Tendencias de la temporada", "$KITSU/catalog/anime/kitsu-anime-trending.json", listOf("anime:season", SectionContent.ANIME_SEASON), "Tendencias del anime"),
-                    CatalogSpec("a_airing", "En emisión", "$KITSU/catalog/anime/kitsu-anime-airing.json", listOf("anime:airing")),
-                    CatalogSpec("a_popular", "Más populares", "$KITSU/catalog/anime/kitsu-anime-popular.json", listOf("anime:popular")),
-                    CatalogSpec("a_rated", "Mejor valorados", "$KITSU/catalog/anime/kitsu-anime-rating.json", listOf("anime:top")),
+                    CatalogSpec("k_movies", "Películas para todos", cin("movie/top/genre=Family"), listOf(SectionContent.KIDS_MOVIES_POPULAR), "Películas familiares"),
+                    CatalogSpec("k_series", "Series infantiles", cin("series/top/genre=Family"), listOf(SectionContent.KIDS_TV_POPULAR), "Series para toda la familia"),
+                    CatalogSpec("k_animated", "Animadas para niños", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_ANIMATED), "Favoritas de la familia"),
+                    CatalogSpec("k_series_top", "Las favoritas de los niños", cin("series/imdbRating/genre=Family"), listOf(SectionContent.KIDS_TV_TOP), "Series favoritas de la familia"),
+                    CatalogSpec("k_classics", "Clásicos familiares", cin("movie/imdbRating/genre=Family"), listOf(SectionContent.KIDS_MOVIES_TOP), "Clásicos para todos"),
+                ) + pickDailyRows(rotating, 2, "rows:kids:$period")
+            }
+            // 100 % TMDB Japanese animation (Spanish titles, IMDb ids, exact movie/series types, zero Kitsu duplicates).
+            "anime" -> {
+                val rotating = listOf(
+                    CatalogSpec("a_action", "Acción y aventura", "", listOf("anime:action")),
+                    CatalogSpec("a_classics", "Clásicos del anime", "", listOf("anime:classics")),
+                    CatalogSpec("a_scifi", "Fantasía y ciencia ficción", "", listOf("anime:scifi")),
+                    CatalogSpec("a_comedy", "Comedia anime", "", listOf("anime:comedy")),
+                    CatalogSpec("a_drama", "Drama anime", "", listOf("anime:drama")),
+                    CatalogSpec("a_romance", "Romance anime", "", listOf("anime:romance")),
+                    CatalogSpec("a_mystery", "Misterio y thriller anime", "", listOf("anime:mystery")),
+                )
+                listOf(
+                    CatalogSpec("a_season", "Tendencias de la temporada", "", listOf("anime:season")),
+                    CatalogSpec("a_airing", "En emisión", "", listOf("anime:airing")),
+                    CatalogSpec("a_popular", "Más populares", "", listOf("anime:popular")),
+                    CatalogSpec("a_rated", "Mejor valorados", "", listOf("anime:top")),
                 ) + pickDailyRows(rotating, 2, "rows:anime:$period") + listOf(
                     CatalogSpec("a_movies", "Películas de anime", "", listOf("anime:movies")),
                 )

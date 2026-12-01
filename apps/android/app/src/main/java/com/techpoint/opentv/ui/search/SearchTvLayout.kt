@@ -56,7 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.techpoint.opentv.core.model.MediaItem
+import com.techpoint.opentv.core.ranking.SourceRanker
 import com.techpoint.opentv.ui.components.OpenTvImage
+import com.techpoint.opentv.ui.components.PickerSelect
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
 
@@ -75,15 +77,19 @@ internal fun SearchTvLayout(
     onSubmit: (String) -> Unit,
     results: List<MediaItem>,
     loading: Boolean,
-    filter: String,
-    onFilterChange: (String) -> Unit,
-    presets: List<Pair<String, String>> = emptyList(),
-    activePresetId: String? = null,
+    typeOptions: List<SourceRanker.PickerOption>,
+    genreOptions: List<SourceRanker.PickerOption>,
+    timeOptions: List<SourceRanker.PickerOption>,
+    selectedType: String,
+    selectedGenre: String,
+    selectedTime: String,
+    anyFilter: Boolean,
     activePresetLabel: String? = null,
-    onSelectPreset: (String) -> Unit = {},
-    kidsOnly: Boolean,
-    recentSearches: List<String>,
-    onClearRecent: () -> Unit,
+    onSelectType: (String) -> Unit,
+    onSelectGenre: (String) -> Unit,
+    onSelectTime: (String) -> Unit,
+    onClearFilters: () -> Unit,
+    popular: List<MediaItem>,
     onOpenDetail: (MediaItem) -> Unit,
 ) {
     val ui = LocalOpenTvUi.current
@@ -159,39 +165,50 @@ internal fun SearchTvLayout(
                 .fillMaxHeight()
                 .padding(start = 28.dp, end = 48.dp, top = 34.dp),
         ) {
-            if (presets.isNotEmpty()) {
-                com.techpoint.opentv.ui.components.TvCenteredRowScope {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(presets, key = { it.first }) { (id, label) ->
-                            TvPill(
-                                label = label,
-                                selected = activePresetId == id,
-                                onClick = { onSelectPreset(id) },
-                            )
-                        }
-                    }
+            // Ordered dropdown filters (Tipo / Género / Duración)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PickerSelect("Tipo", selectedType, typeOptions, onSelectType)
+                if (genreOptions.isNotEmpty()) {
+                    PickerSelect("Género", selectedGenre, genreOptions, onSelectGenre)
                 }
-                Spacer(Modifier.height(14.dp))
+                if (timeOptions.isNotEmpty()) {
+                    PickerSelect("Duración", selectedTime, timeOptions, onSelectTime)
+                }
+                if (anyFilter) {
+                    TvPill(label = "Quitar filtros", selected = false, onClick = onClearFilters)
+                }
             }
+            Spacer(Modifier.height(14.dp))
 
             if (!showingResults) {
-                if (recentSearches.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Búsquedas recientes", color = OpenTvColors.Content, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        TvPill(label = "Borrar todo", selected = false, onClick = onClearRecent)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                if (popular.isNotEmpty()) {
+                    Text(
+                        text = "Búsqueda popular",
+                        color = OpenTvColors.Content,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 40.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(recentSearches.distinct(), key = { it }) { rec ->
-                            RecentRow(text = rec, onClick = { onSubmit(rec) })
+                        items(popular, key = { it.id }) { item ->
+                            SearchTvPoster(
+                                item = item,
+                                onClick = {
+                                    lastOpenedId = item.id
+                                    onOpenDetail(item)
+                                },
+                                modifier = if (item.id == lastOpenedId) Modifier.focusRequester(lastOpenedFocus) else Modifier,
+                            )
                         }
                     }
                 } else {
@@ -220,21 +237,6 @@ internal fun SearchTvLayout(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
-                    val opts = remember(kidsOnly) {
-                        buildList {
-                            add("all" to "Todo")
-                            add("movie" to "Películas")
-                            add("series" to "Series")
-                            if (!kidsOnly) add("anime" to "Anime")
-                        }
-                    }
-                    com.techpoint.opentv.ui.components.TvCenteredRowScope {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(opts, key = { it.first }) { (id, label) ->
-                            TvPill(label = label, selected = filter == id, onClick = { onFilterChange(id) })
-                        }
-                    }
-                    }
                 }
 
                 Spacer(Modifier.height(8.dp))

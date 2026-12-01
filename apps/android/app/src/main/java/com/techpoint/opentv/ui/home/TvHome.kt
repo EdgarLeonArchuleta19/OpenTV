@@ -736,17 +736,6 @@ private fun TvHero(
                 .width(530.dp)
                 .height(280.dp),
         ) {
-            Text(
-                text = when {
-                    item.isAnime -> "ANIME"
-                    item.isSeries -> "SERIE"
-                    else -> "PELÍCULA"
-                },
-                color = OpenTvColors.fg(0.702f),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.22.em,
-            )
             val titleSize = when {
                 item.title.length > 34 -> 27.sp
                 item.title.length > 20 -> 33.sp
@@ -855,7 +844,7 @@ private fun TvHeroButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(6.dp)
-    val bg = if (primary) ui.accent.color else Color(0x806D6D73)
+    val bg = if (primary) ui.accent.color else if (OpenTvColors.isLight) OpenTvColors.fg(0.08f) else Color(0x883A3A40)
     val fg = if (primary) ui.accent.onAccent else OpenTvColors.Content
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -870,6 +859,7 @@ private fun TvHeroButton(
             .height(38.dp)
             .clip(shape)
             .background(bg)
+            .then(if (!primary) Modifier.border(1.dp, OpenTvColors.fg(0.16f), shape) else Modifier)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 19.dp),
@@ -894,8 +884,8 @@ private fun TvHeroRoundButton(icon: ImageVector, description: String, onClick: (
             .tvFocusRing(focused, 19.dp, OpenTvColors.FocusRing)
             .size(38.dp)
             .clip(CircleShape)
-            .background(if (OpenTvColors.isLight) OpenTvColors.fg(0.06f) else Color(0x80141418))
-            .border(1.dp, OpenTvColors.fg(0.549f), CircleShape)
+            .background(if (OpenTvColors.isLight) OpenTvColors.fg(0.08f) else Color(0x883A3A40))
+            .border(1.dp, OpenTvColors.fg(0.22f), CircleShape)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {

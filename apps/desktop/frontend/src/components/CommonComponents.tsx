@@ -9,7 +9,6 @@ import {
   pickerFilterOptions,
   qualityLabel,
   sourceDisplayText,
-  type PickerOption,
 } from '../services/sourceRanker';
 import { prefetchImage, resizedImageUrl } from '../services/tauri';
 
@@ -398,13 +397,13 @@ export const ScrollRow: React.FC<{
 };
 
 /**
- * Dark dropdown used by the source picker filters ("Calidad", "Idioma", "Tipo").
+ * Dark dropdown used by filter bars ("Calidad", "Idioma", "Tipo", "Género", "Duración").
  * Keyboard: arrows move, Enter picks, Esc closes and gives focus back to the button.
  */
-const PickerSelect: React.FC<{
+export const PickerSelect: React.FC<{
   label: string;
   value: string;
-  options: PickerOption[];
+  options: Array<{ value: string; label: string; count?: number }>;
   onChange: (value: string) => void;
 }> = ({ label, value, options, onChange }) => {
   const [open, setOpen] = useState(false);
@@ -468,22 +467,22 @@ const PickerSelect: React.FC<{
             setOpen(true);
           }
         }}
-        className={`flex h-11 min-w-[150px] items-center gap-2 rounded-xl border px-3.5 text-left transition cursor-pointer ${
+        className={`flex h-9 items-center gap-2 rounded-full border px-3.5 text-left transition cursor-pointer ${
           open || active
-            ? 'border-[var(--ot-accent)] bg-fg/[0.09]'
-            : 'border-fg/10 bg-fg/[0.05] hover:bg-fg/[0.09]'
+            ? 'border-[var(--ot-accent)]/70 bg-fg/[0.09] text-fg'
+            : 'border-fg/[0.09] bg-fg/[0.04] hover:border-fg/20 hover:bg-fg/[0.08]'
         }`}
       >
-        <span className="text-[12.5px] text-fg/50 light:text-muted">{label}</span>
-        <span className="flex-1 truncate text-[14px] font-semibold text-fg">{current?.label}</span>
-        <ChevronDown className={`h-4 w-4 shrink-0 text-fg/60 transition ${open ? 'rotate-180' : ''}`} />
+        <span className="text-[12px] font-medium text-fg/45 light:text-muted">{label}</span>
+        <span className="max-w-[140px] truncate text-[13px] font-semibold text-fg">{current?.label}</span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-fg/55 transition ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
         <div
           role="listbox"
           aria-label={label}
           onKeyDown={onListKey}
-          className="ot-scroll absolute top-full left-0 z-30 mt-1.5 max-h-[320px] min-w-full overflow-y-auto rounded-xl border border-fg/10 bg-[#1b1b20] p-1 shadow-[0_18px_50px_rgba(0,0,0,0.7)] light:bg-surface light:shadow-[0_18px_50px_rgba(0,0,0,0.18)]"
+          className="ot-scroll absolute top-full left-0 z-30 mt-2 max-h-[320px] min-w-[180px] overflow-y-auto rounded-2xl border border-fg/[0.1] bg-[#16161b]/98 p-1.5 shadow-[0_20px_55px_rgba(0,0,0,0.72)] backdrop-blur-xl light:bg-surface light:shadow-[0_18px_50px_rgba(0,0,0,0.16)]"
         >
           {options.map((o, i) => {
             const selected = o.value === value;
@@ -506,7 +505,9 @@ const PickerSelect: React.FC<{
               >
                 <Check className={`h-4 w-4 shrink-0 ${selected ? 'text-[var(--ot-accent)]' : 'opacity-0'}`} />
                 <span className="flex-1">{o.label}</span>
-                <span className="pl-3 text-[12.5px] text-fg/40 light:text-muted">{o.count}</span>
+                {typeof o.count === 'number' && (
+                  <span className="pl-3 text-[12.5px] text-fg/40 light:text-muted">{o.count}</span>
+                )}
               </button>
             );
           })}

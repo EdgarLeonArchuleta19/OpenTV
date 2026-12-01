@@ -518,18 +518,6 @@ fun HeroBanner(
                     bottom = 24.dp,
                 ),
         ) {
-            val kindLabel = when {
-                item.isAnime -> "ANIME"
-                item.isSeries -> "SERIE"
-                else -> "PELÍCULA"
-            }
-            Text(
-                text = kindLabel,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.4.sp,
-                color = OpenTvColors.TextSecondary,
-            )
             val titleSize = when {
                 item.title.length > 34 -> 26.sp
                 item.title.length > 22 -> 32.sp
@@ -984,7 +972,7 @@ fun SourcePickerDialog(
 
 /** Filter dropdown: a focusable button that opens a small list anchored below it. */
 @Composable
-private fun PickerSelect(
+fun PickerSelect(
     label: String,
     value: String,
     options: List<SourceRanker.PickerOption>,

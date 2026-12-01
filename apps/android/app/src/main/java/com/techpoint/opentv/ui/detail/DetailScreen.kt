@@ -246,27 +246,40 @@ fun DetailScreen(
 
         loadingSources = true
         sources = emptyList()
-        var stremioSoFar = emptyList<StreamSource>()
-        val jsSoFar = mutableListOf<StreamSource>()
-        val stremioJob = scope.async { stremio.fetchStreams(detail.item, ep, plugins) }
+        val stremioSoFar = java.util.Collections.synchronizedList(mutableListOf<StreamSource>())
+        val jsSoFar = java.util.Collections.synchronizedList(mutableListOf<StreamSource>())
+        fun combinedSnapshot(): List<StreamSource> =
+            synchronized(stremioSoFar) { stremioSoFar.toList() } + synchronized(jsSoFar) { jsSoFar.toList() }
+        val stremioJob = scope.async {
+            stremio.fetchStreams(detail.item, ep, plugins) { found ->
+                if (found.isNotEmpty()) {
+                    stremioSoFar.addAll(found)
+                    if (progressive) sources = rankNow(combinedSnapshot())
+                }
+            }
+        }
         val jsJob = scope.async {
             // Site plugins try several servers inside `resolve` (up to ~60 s); the picker shows
             // each plugin's streams as soon as it answers.
             withTimeoutOrNull(70_000L) {
                 jsPlugins.fetchStreamsForTitle(detail.item, ep?.season ?: 0, ep?.number ?: 0, plugins) { _, found, _ ->
                     if (progressive && found.isNotEmpty()) {
-                        jsSoFar += found
-                        sources = rankNow(stremioSoFar + jsSoFar)
+                        jsSoFar.addAll(found)
+                        sources = rankNow(combinedSnapshot())
                     }
                 }
             }.orEmpty()
         }
 
         val stremioList = stremioJob.await()
-        stremioSoFar = stremioList
+        synchronized(stremioSoFar) {
+            stremioSoFar.clear()
+            stremioSoFar.addAll(stremioList)
+        }
         warmTorrentsIfOffered(stremioList)
-        if (progressive && (stremioList.isNotEmpty() || jsSoFar.isNotEmpty())) {
-            sources = rankNow(stremioList + jsSoFar)
+        val snapAfterStremio = combinedSnapshot()
+        if (progressive && snapAfterStremio.isNotEmpty()) {
+            sources = rankNow(snapAfterStremio)
         }
         val ranked = rankNow(stremioList + jsJob.await())
         sources = ranked

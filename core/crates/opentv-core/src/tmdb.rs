@@ -860,8 +860,8 @@ const US_ALL_AGES: &str = "certification_country=US&certification=G|PG";
 const KIDS_MOVIE_SAFE: &str = "include_adult=false&without_genres=27,53,80,10752,10749";
 /// TV has no certification filter on TMDB: Kids genre (10762) required, crime/war and the
 /// "adult animation" keyword (161919) excluded.
-const KIDS_TV_SAFE: &str =
-    "include_adult=false&with_genres=10762&without_genres=80,10768&without_keywords=161919";
+const KIDS_TV_SAFE_BASE: &str =
+    "include_adult=false&without_genres=80,10768&without_keywords=161919";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KidsListSpec {
@@ -872,27 +872,37 @@ pub struct KidsListSpec {
 
 /// Discover queries behind each Kids row (`None` = not a Kids list).
 pub fn kids_list_spec(name: &str) -> Option<KidsListSpec> {
-    let movie = |genres: &str, sort: &str, extra: &str| KidsListSpec {
-        kind: "movie",
-        primary: format!(
-            "/discover/movie?{MX_ALL_AGES}&with_genres={genres}&{KIDS_MOVIE_SAFE}&sort_by={sort}{extra}"
-        ),
-        // US PG is broader than Mexico's "A": the fallback also requires the Family genre.
-        fallback: Some(format!(
-            "/discover/movie?{US_ALL_AGES}&with_genres={}&{KIDS_MOVIE_SAFE}&sort_by={sort}{extra}",
-            if genres == "10751" { "10751".to_string() } else { format!("{genres},10751") }
-        )),
+    let movie = |genres: &str, sort: &str, extra: &str| {
+        let has_family = genres.split(',').any(|g| g == "10751");
+        KidsListSpec {
+            kind: "movie",
+            primary: format!(
+                "/discover/movie?{MX_ALL_AGES}&with_genres={genres}&{KIDS_MOVIE_SAFE}&sort_by={sort}{extra}"
+            ),
+            // US PG is broader than Mexico's "A": the fallback also requires the Family genre.
+            fallback: Some(format!(
+                "/discover/movie?{US_ALL_AGES}&with_genres={}&{KIDS_MOVIE_SAFE}&sort_by={sort}{extra}",
+                if has_family { genres.to_string() } else { format!("{genres},10751") }
+            )),
+        }
     };
-    let tv = |sort: &str, extra: &str| KidsListSpec {
+    let tv = |genres: &str, sort: &str, extra: &str| KidsListSpec {
         kind: "tv",
-        primary: format!("/discover/tv?{KIDS_TV_SAFE}&sort_by={sort}{extra}"),
+        primary: format!("/discover/tv?with_genres={genres}&{KIDS_TV_SAFE_BASE}&sort_by={sort}{extra}"),
         fallback: None,
     };
     Some(match name {
         "kids-movies-popular" => movie("10751", "popularity.desc", "&vote_count.gte=50"),
         "kids-movies-animated" => movie("16", "vote_count.desc", ""),
-        "kids-tv-popular" => tv("popularity.desc", "&vote_count.gte=20"),
-        "kids-tv-top" => tv("vote_average.desc", "&vote_count.gte=150"),
+        "kids-movies-top" => movie("10751", "vote_average.desc", "&vote_count.gte=400"),
+        "kids-movies-adventure" => movie("12,10751", "popularity.desc", "&vote_count.gte=50"),
+        "kids-movies-comedy" => movie("35,10751", "popularity.desc", "&vote_count.gte=50"),
+        "kids-movies-fantasy" => movie("14,10751", "popularity.desc", "&vote_count.gte=50"),
+        "kids-movies-music" => movie("10402,10751", "popularity.desc", "&vote_count.gte=20"),
+        "kids-movies-short" => movie("10751", "popularity.desc", "&with_runtime.lte=90&vote_count.gte=50"),
+        "kids-tv-popular" => tv("10762", "popularity.desc", "&vote_count.gte=20"),
+        "kids-tv-top" => tv("10762", "vote_average.desc", "&vote_count.gte=150"),
+        "kids-tv-animated" => tv("10762,16", "popularity.desc", "&vote_count.gte=20"),
         _ => return None,
     })
 }
@@ -1038,7 +1048,7 @@ pub fn row_list_spec(name: &str, today: i64) -> Result<RowSpec, &'static str> {
             )
         }
         "airing" => {
-            let from = date_string(today - 7);
+            let from = date_string(today - 14);
             let to = date_string(today);
             ("tv", vec![tv(&format!("air_date.gte={from}&air_date.lte={to}&sort_by=popularity.desc"))])
         }
@@ -1046,7 +1056,10 @@ pub fn row_list_spec(name: &str, today: i64) -> Result<RowSpec, &'static str> {
         "top" => ("tv", vec![tv("sort_by=vote_average.desc&vote_count.gte=200")]),
         "movies" => (
             "movie",
-            vec![format!("/discover/movie?{ANIME_DISCOVER}&sort_by=popularity.desc")],
+            vec![
+                format!("/discover/movie?{ANIME_DISCOVER}&primary_release_date.gte=2020-01-01&sort_by=popularity.desc"),
+                format!("/discover/movie?{ANIME_DISCOVER}&sort_by=popularity.desc"),
+            ],
         ),
         "action" => ("tv", vec![tv("with_genres=16,10759&sort_by=popularity.desc&vote_count.gte=80")]),
         "scifi" => ("tv", vec![tv("with_genres=16,10765&sort_by=popularity.desc&vote_count.gte=80")]),
@@ -1297,7 +1310,8 @@ fn kids_item(r: &Value, kind: &str, imdb: &str) -> Value {
         "overview": r["overview"].as_str().unwrap_or(""),
         "poster": base["poster"],
         "backdrop": backdrop,
-        "genres": genres
+        "genres": genres,
+        "isAnime": is_japanese_animation(r)
     })
 }
 
@@ -1641,7 +1655,7 @@ mod tests {
         assert!(season.routes[0].contains("first_air_date.gte=2026-10-01&first_air_date.lte=2026-12-31"));
         assert!(season.routes[1].contains("air_date.gte=2026-10-01&air_date.lte=2026-12-31"));
         let airing = row_list_spec("anime:airing", today).unwrap();
-        assert!(airing.routes[0].contains("air_date.gte=2026-11-17&air_date.lte=2026-11-24"));
+        assert!(airing.routes[0].contains("air_date.gte=2026-11-10&air_date.lte=2026-11-24"));
         assert!(row_list_spec("anime:top", today).unwrap().routes[0].contains("vote_count.gte=200"));
         let movies = row_list_spec("anime:movies", today).unwrap();
         assert_eq!(movies.kind, "movie");
@@ -1738,5 +1752,28 @@ mod tests {
         assert_eq!(eps[1]["season"], 2);
         assert_eq!(eps[1]["still"], "");
         assert_eq!(eps[1]["runtime"], 0);
+    }
+
+    #[test]
+    fn kids_expanded_lists_enforce_all_ages_and_no_duplicate_family() {
+        for name in [
+            "kids-movies-top",
+            "kids-movies-adventure",
+            "kids-movies-comedy",
+            "kids-movies-fantasy",
+            "kids-movies-music",
+            "kids-movies-short",
+        ] {
+            let spec = kids_list_spec(name).unwrap();
+            assert_eq!(spec.kind, "movie");
+            assert!(spec.primary.contains("certification_country=MX&certification=AA|A"));
+            let fb = spec.fallback.unwrap();
+            assert!(fb.contains("certification_country=US&certification=G|PG"));
+            assert!(!fb.contains("10751,10751"), "{name}: {fb}");
+        }
+        let tv_anim = kids_list_spec("kids-tv-animated").unwrap();
+        assert_eq!(tv_anim.kind, "tv");
+        assert!(tv_anim.primary.contains("with_genres=10762,16"));
+        assert!(tv_anim.primary.contains("without_keywords=161919"));
     }
 }
