@@ -674,6 +674,10 @@ private fun OpenTvRootScreen(
                             // Above the rail: its near-opaque gradient used to hide the logo.
                             modifier = Modifier.align(Alignment.TopCenter).zIndex(1f),
                             searchFocus = topBarSearchFocus,
+                            downFocus = {
+                                if (selectedTab == HomeTab.LIVE) null
+                                else homeFocusMemory.focus.target(homeContentFocus)
+                            },
                         )
                         TvLeftRail(
                             tabs = visibleTabs,

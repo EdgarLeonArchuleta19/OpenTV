@@ -192,28 +192,26 @@ private fun TvkGoButton(label: String, height: Dp, fontSize: TextUnit, onClick: 
             .height(height)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
-                val s = if (focused) 1.06f else 1f
+                val s = if (focused) 1.07f else 1f
                 scaleX = s
                 scaleY = s
             }
             .clip(RoundedCornerShape(9.dp))
-            // Focus ring: a translucent outline around the white pill (fixed padding: no layout jump).
-            .background(if (focused) OpenTvColors.fg(0.45f) else Color.Transparent)
+            // Focus ring around the solid white search button (fixed padding: no layout jump).
+            .background(if (focused) OpenTvColors.FocusRing else Color.Transparent)
             .padding(2.dp)
             .clip(RoundedCornerShape(7.dp))
-            // Filled only while focused, so it never looks focused next to the real focused key.
-            .background(if (focused) OpenTvColors.Content else OpenTvColors.fg(0.10f))
-            .border(1.dp, if (focused) Color.Transparent else OpenTvColors.fg(0.28f), RoundedCornerShape(7.dp))
+            .background(Color.White)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
     ) {
-        val ink = if (focused) OpenTvColors.OnContent else OpenTvColors.Content
+        val ink = Color(0xFF0E0E11)
         Icon(Icons.Rounded.Search, null, tint = ink, modifier = Modifier.size((fontSize.value + 2f).dp))
         Text(
             text = label,
             color = ink,
             fontSize = fontSize,
-            fontWeight = if (focused) FontWeight.ExtraBold else FontWeight.Bold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
     }

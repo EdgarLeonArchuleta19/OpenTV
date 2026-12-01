@@ -143,7 +143,11 @@ fun SearchScreen(
     val activePreset = remember(presets, activePresetId) { presets.firstOrNull { it.id == activePresetId } }
 
     LaunchedEffect(kidsOnly) {
-        val lists = if (kidsOnly) listOf("kids-movies", "kids-series") else listOf("cat:movie:trending:week", "cat:tv:trending:week")
+        val lists = if (kidsOnly) {
+            listOf(SectionContent.KIDS_MOVIES_POPULAR, SectionContent.KIDS_TV_POPULAR)
+        } else {
+            listOf("cat:movie:trending", "cat:tv:trending")
+        }
         popular = coroutineScope {
             lists.map { list ->
                 async {

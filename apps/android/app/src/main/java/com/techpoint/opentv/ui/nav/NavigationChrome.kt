@@ -298,6 +298,8 @@ fun TvTopBar(
     onProfile: () -> Unit,
     modifier: Modifier = Modifier,
     searchFocus: FocusRequester? = null,
+    /** Where ↓ from Buscar / Mi lista / Perfil lands (hero or last focused content card). */
+    downFocus: (() -> FocusRequester?)? = null,
 ) {
     val light = OpenTvColors.isLight
     val canvas = OpenTvColors.BgCanvas
@@ -350,6 +352,7 @@ fun TvTopBar(
             )
         }
 
+        val downMod = Modifier.focusProperties { downFocus?.invoke()?.let { down = it } }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -357,11 +360,16 @@ fun TvTopBar(
                 .padding(end = 60.dp, top = 20.dp)
                 .height(30.dp),
         ) {
-            TvTopIcon(V1Icons.Search, "Buscar", onSearch, if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier)
+            TvTopIcon(
+                V1Icons.Search,
+                "Buscar",
+                onSearch,
+                (if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier).then(downMod),
+            )
             Spacer(Modifier.width(10.dp))
-            TvTopIcon(V1Icons.MyList, "Mi lista", onMyList)
+            TvTopIcon(V1Icons.MyList, "Mi lista", onMyList, downMod)
             Spacer(Modifier.width(10.dp))
-            ProfileAvatarButton(profile = activeProfile, onClick = onProfile, size = 30.dp)
+            ProfileAvatarButton(profile = activeProfile, onClick = onProfile, size = 30.dp, modifier = downMod)
             Spacer(Modifier.width(13.5.dp))
             Box(Modifier.width(0.75.dp).height(14.dp).background(OpenTvColors.fg(0.2f)))
             Spacer(Modifier.width(13.5.dp))
@@ -586,13 +594,14 @@ private fun ProfileAvatarButton(
     profile: UserProfile,
     onClick: () -> Unit,
     size: Dp = 36.dp,
+    modifier: Modifier = Modifier,
 ) {
     val ui = LocalOpenTvUi.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
             .border(
                 width = if (focused) 2.5.dp else 0.dp,
