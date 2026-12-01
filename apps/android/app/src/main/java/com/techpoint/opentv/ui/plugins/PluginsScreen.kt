@@ -362,8 +362,13 @@ fun PluginsPanel(
     val lists = remember(m3uPlaylists) { m3uPlaylists.distinctBy { it.url } }
     val hasSourcePlugin = plugins.any { !it.disabled && (it.hasStream || it.kind == "kino-js") }
 
-    val catalog = remember(ui.isTv) {
-        PluginCatalogs.CommunityCatalog
+    var remoteCommunity by remember { mutableStateOf(PluginCatalogs.cachedCommunityOrDefault()) }
+    LaunchedEffect(Unit) {
+        remoteCommunity = PluginCatalogs.loadCommunityCatalog()
+    }
+
+    val catalog = remember(remoteCommunity, ui.isTv) {
+        remoteCommunity
             .filter { !it.pcOnly }
             .filter { !ui.isTv || it.tvEssential }
             .distinctBy { it.id }

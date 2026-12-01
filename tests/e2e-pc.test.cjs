@@ -125,7 +125,7 @@ const TAURI_MOCK_SCRIPT = `
             version: '2.0.0-alpha.1',
             available: '9.9.9',
             mandatory: true,
-            downloadUrl: 'https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v9.9.9/OpenTV-Setup-9.9.9.exe',
+            downloadUrl: 'https://github.com/TechPointCLN/OpenTV/releases/download/v9.9.9/OpenTV-Setup-9.9.9.exe',
             bytes: 15 * 1024 * 1024,
             total: 30 * 1024 * 1024,
             progress: 50
@@ -308,7 +308,7 @@ test('E2E ForceUpdateGate blocks old version, traps Escape, and triggers in-app 
     available: '9.9.9',
     mandatory: true,
     notes: 'Mejoras críticas de reproducción y seguridad',
-    downloadUrl: 'https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v9.9.9/OpenTV-Setup-9.9.9.exe',
+    downloadUrl: 'https://github.com/TechPointCLN/OpenTV/releases/download/v9.9.9/OpenTV-Setup-9.9.9.exe',
     bytes: 0,
     total: 30000000,
     progress: 0

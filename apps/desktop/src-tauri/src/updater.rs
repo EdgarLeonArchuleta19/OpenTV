@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
-const REPO: &str = "EdgarLeonArchuleta19/OpenTV";
+const REPO: &str = "TechPointCLN/OpenTV";
 
 /// Owner's Ed25519 release public key (raw 32 bytes, base64). `SHA256SUMS.sig` must be a
 /// signature by this key over the exact bytes of `SHA256SUMS` (`scripts/sign-release.cjs`).
@@ -696,7 +696,7 @@ mod tests {
         ];
         assert!(find_signature_asset_url(Some(&assets)).is_none());
         let assets = vec![
-            json!({"name": "SHA256SUMS.sig", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.1/SHA256SUMS.sig"}),
+            json!({"name": "SHA256SUMS.sig", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.1/SHA256SUMS.sig"}),
         ];
         assert!(find_signature_asset_url(Some(&assets)).is_some());
     }
@@ -727,8 +727,8 @@ mod tests {
     #[test]
     fn picks_windows_setup_exe_from_release_assets() {
         let assets = vec![
-            json!({"name": "OpenTV-2.0.0.apk", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0.apk"}),
-            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
+            json!({"name": "OpenTV-2.0.0.apk", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0.apk"}),
+            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
         ];
         assert_eq!(
             pick_windows_asset(Some(&assets)).unwrap()["name"],

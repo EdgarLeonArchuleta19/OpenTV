@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "torrentio",
+      "name": "Torrentio",
+      "url": "https://torrentio.strem.fun/manifest.json",
+      "description": "El catálogo torrent más amplio con audio latino, castellano, 4K HDR y Dolby",
+      "category": "torrents",
+      "kind": "stremio",
+      "logo": "https://torrentio.strem.fun/images/logo_v1.png",
+      "recommendedRank": 1
+    },
+    {
+      "id": "cuevana_pro",
+      "name": "Cuevana Pro",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cuevanapro/HEAD/kino-plugin.json",
+      "description": "Catálogo amplio de películas y series en español latino y subtitulado",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cuevanapro/HEAD/icon.png",
+      "recommendedRank": 2
+    },
+    {
+      "id": "pelispedia",
+      "name": "Pelispedia",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-pelispedia/HEAD/kino-plugin.json",
+      "description": "Películas y series en español latino, castellano y subtitulado sin torrents",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-pelispedia/HEAD/icon.png",
+      "recommendedRank": 3
+    },
+    {
+      "id": "framextv_plus",
+      "name": "FrameXTV +",
+      "url": "https://raw.githubusercontent.com/syberia1/frametv/HEAD/kino-plugin.json",
+      "description": "Catálogo completo de FrameXTV en español latino, subtitulado y castellano",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/syberia1/frametv/HEAD/icon.png"
+    },
+    {
+      "id": "cinehd_plus",
+      "name": "CineHD Plus",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cinehdplus/HEAD/kino-plugin.json",
+      "description": "Estrenos y series en HD en español latino y castellano",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cinehdplus/HEAD/icon.png"
+    },
+    {
+      "id": "sololatino",
+      "name": "SoloLatino",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/kino-plugin.json",
+      "description": "Películas, series, anime y doramas en latino desde SoloLatino",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-sololatino/HEAD/icon.png",
+      "recommendedRank": 4
+    },
+    {
+      "id": "serieskao",
+      "name": "SeriesKao",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/kino-plugin.json",
+      "description": "Series, anime, doramas y películas en español desde SeriesKao",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-serieskao/HEAD/icon.png",
+      "recommendedRank": 5
+    },
+    {
+      "id": "pelispanda",
+      "name": "Pelispanda",
+      "url": "https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/kino-plugin.json",
+      "description": "Películas, series y anime HD de Pelispanda en latino y castellano",
+      "category": "directas",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/baskettv23/Pelispanda/HEAD/icon.png"
+    },
+    {
+      "id": "animes_es",
+      "name": "AnimES",
+      "url": "https://pigamer37.alwaysdata.net/manifest.json",
+      "description": "Anime en español latino y subtitulado con enlaces directos desde AnimES",
+      "category": "directas",
+      "kind": "stremio",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png"
+    },
+    {
+      "id": "area_documental",
+      "name": "Área Documental",
+      "url": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/kino-plugin.json",
+      "description": "Más de 2.000 documentales en español con capítulos y subtítulos",
+      "category": "documentales",
+      "kind": "kino-js",
+      "logo": "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-areadocumental/HEAD/icon.png"
+    },
+    {
+      "id": "deepflix",
+      "name": "DeepFlix",
+      "url": "https://mg.homelabx.qzz.io/manifest.json",
+      "description": "Películas, series y anime en español latino por enlace directo",
+      "category": "directas",
+      "kind": "stremio"
+    },
+    {
+      "id": "cncverse",
+      "name": "CNCVerse",
+      "url": "https://cncverse.dpdns.org/manifest.json",
+      "description": "Catálogos y fuentes de películas y series por enlace directo HTTP",
+      "category": "directas",
+      "kind": "stremio",
+      "logo": "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Bridge/refs/heads/main/logo.png"
+    },
+    {
+      "id": "notorrent",
+      "name": "NoTorrent",
+      "url": "https://addon.notorrent2.workers.dev/manifest.json",
+      "description": "Películas y series en español desde los catálogos de Netflix, Disney+, Max, Prime Video, Apple TV+ y más",
+      "category": "directas",
+      "kind": "stremio"
+    },
+    {
+      "id": "torrentsdb",
+      "name": "TorrentsDB",
+      "url": "https://torrentsdb.com/manifest.json",
+      "description": "Fuentes torrent sin debrid, con proveedores y estrenos en varios idiomas",
+      "category": "torrents",
+      "kind": "stremio",
+      "logo": "https://torrentsdb.com/icon.svg"
+    },
+    {
+      "id": "peerflix_es",
+      "name": "Peerflix ES",
+      "url": "https://addon.peerflix.mov/language=es,en/manifest.json",
+      "description": "Películas y series con audio en español latino y castellano primero",
+      "category": "torrents",
+      "kind": "stremio",
+      "logo": "https://peerflix.mov/static/logo.png"
+    },
+    {
+      "id": "torrentclaw",
+      "name": "TorrentClaw",
+      "url": "https://torrentclaw.com/api/stremio/manifest.json",
+      "description": "Más de 30 fuentes de películas y series con audio en español e inglés",
+      "category": "torrents",
+      "kind": "stremio",
+      "logo": "https://torrentclaw.com/icon-512.png"
+    },
+    {
+      "id": "streaming_catalogs",
+      "name": "Streaming Catalogs",
+      "url": "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json",
+      "description": "Tendencias de Netflix, Max, Disney+, Prime Video y Apple TV+",
+      "category": "catalogos",
+      "kind": "stremio",
+      "logo": "https://play-lh.googleusercontent.com/TBRwjS_qfJCSj1m7zZB93FnpJM5fSpMA_wUlFDLxWAb45T9RmwBvQd5cWR5viJJOhkI"
+    },
+    {
+      "id": "imdb_catalogs",
+      "name": "IMDb Catalogs",
+      "url": "https://1fe84bc728af-imdb-catalogs.baby-beamup.club/manifest.json",
+      "description": "Listas populares y mejor valoradas de películas y series de IMDb",
+      "category": "catalogos",
+      "kind": "stremio",
+      "logo": "https://londonfeministfilmfestival.files.wordpress.com/2017/05/imdb-logo.png"
+    },
+    {
+      "id": "subtitles_website",
+      "name": "Subtitles Website",
+      "url": "https://subtitles.website/stremio/manifest.json",
+      "description": "Más de 630.000 subtítulos en español y otros idiomas",
+      "category": "subtitulos",
+      "kind": "stremio"
+    },
+    {
+      "id": "m3u_free_sports_world",
+      "name": "Deportes del Mundo",
+      "url": "https://raw.githubusercontent.com/freecasthub/public-iptv/main/sports.m3u",
+      "description": "Fuentes deportivas oficiales: FIFA+, Red Bull TV, Motorsport.tv, Teledeporte, Esport3 y L’Équipe",
+      "category": "deportes",
+      "kind": "m3u"
+    },
+    {
+      "id": "m3u_official_news_world",
+      "name": "Noticias Oficiales del Mundo",
+      "url": "https://raw.githubusercontent.com/freecasthub/public-iptv/main/news.m3u",
+      "description": "HLS oficial: DW Español, France 24, BBC, ABC News Live, Al Jazeera, NHK World y Euronews",
+      "category": "noticias",
+      "kind": "m3u"
+    },
+    {
+      "id": "m3u_official_channels_world",
+      "name": "Emisoras Oficiales del Mundo",
+      "url": "https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u",
+      "description": "Canales públicos y legales verificados: noticias, deportes, cultura, educación y meteorología",
+      "category": "gratis",
+      "kind": "m3u"
+    },
+    {
+      "id": "m3u_free_tv_curated",
+      "name": "TV Gratis Curada",
+      "url": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+      "description": "Selección HD de canales públicos y FAST: Pluto TV, Plex, Roku, Samsung TV Plus y YouTube",
+      "category": "gratis",
+      "kind": "m3u"
+    },
+    {
+      "id": "m3u_pluto_mx",
+      "name": "Pluto TV México y Latam",
+      "url": "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_mx.m3u",
+      "description": "200+ canales gratis en español: cine, series, anime, deportes e infantil",
+      "category": "gratis",
+      "kind": "m3u"
+    },
+    {
+      "id": "m3u_es_tdt",
+      "name": "TDTChannels España (Oficial)",
+      "url": "https://www.tdtchannels.com/lists/tv.m3u8",
+      "description": "Canales abiertos verificados con guía de programación",
+      "category": "paises",
+      "kind": "m3u"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,7 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import type { CommunityPlugin, InstalledPlugin, M3uPlaylist, SourcePrefs } from '../types/models';
-import { COMMUNITY_PLUGINS, PLUGIN_CATEGORIES, isLiveTvPlugin, stremioBaseFromUrl } from '../services/catalogs';
+import {
+  PLUGIN_CATEGORIES,
+  getCachedCommunityCatalog,
+  isLiveTvPlugin,
+  loadCommunityCatalog,
+  stremioBaseFromUrl,
+} from '../services/catalogs';
 import { inspectPlugin } from '../services/stremio';
 import { desktopApi } from '../services/tauri';
 import { PluginIcon } from '../components/PluginIcon';
@@ -104,9 +110,21 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
   const installedBases = useMemo(() => new Set(plugins.map((p) => stremioBaseFromUrl(p.url))), [plugins]);
   const installedM3uUrls = useMemo(() => new Set(m3uPlaylists.map((m) => m.url.toLowerCase())), [m3uPlaylists]);
 
+  const [communityCatalog, setCommunityCatalog] = useState<CommunityPlugin[]>(() => getCachedCommunityCatalog());
+
+  useEffect(() => {
+    let alive = true;
+    void loadCommunityCatalog().then((list) => {
+      if (alive) setCommunityCatalog(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const communityList = useMemo(() => {
     const ql = search.trim().toLowerCase();
-    return COMMUNITY_PLUGINS.filter((item) => {
+    return communityCatalog.filter((item) => {
       if (cat === 'recomendados' && !item.recommendedRank) return false;
       if (cat !== 'all' && cat !== 'recomendados' && item.category !== cat) return false;
       if (!ql) return true;
@@ -116,7 +134,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         item.category.toLowerCase().includes(ql)
       );
     });
-  }, [cat, search]);
+  }, [communityCatalog, cat, search]);
 
   const recommendedCommunity = useMemo(
     () => (cat === 'all' && !search.trim() ? communityList.filter((i) => i.recommendedRank) : []),

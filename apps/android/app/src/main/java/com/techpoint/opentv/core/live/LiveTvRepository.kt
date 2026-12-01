@@ -1,5 +1,6 @@
 package com.techpoint.opentv.core.live
 
+import com.techpoint.opentv.core.addons.PluginCatalogs
 import com.techpoint.opentv.core.jsplugins.JsPluginHost
 import com.techpoint.opentv.core.model.EpgNowNext
 import com.techpoint.opentv.core.model.EpgProgram
@@ -7,9 +8,12 @@ import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.LiveChannel
 import com.techpoint.opentv.core.model.M3uPlaylist
 import com.techpoint.opentv.service.RustServiceBridge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +22,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -35,12 +43,17 @@ class LiveTvRepository(
         RegexOption.IGNORE_CASE,
     )
 
+    private fun isStremioLivePlugin(p: InstalledPlugin): Boolean =
+        !p.disabled && p.kind == "stremio" && p.catalogs.any {
+            it.type.equals("tv", ignoreCase = true) || it.type.equals("channel", ignoreCase = true)
+        }
+
     suspend fun loadChannels(
         playlists: List<M3uPlaylist>,
         plugins: List<InstalledPlugin> = emptyList(),
     ): Pair<List<LiveChannel>, List<String>> = coroutineScope {
         val enabled = playlists.filter { it.enabled && it.url.isNotBlank() }
-        val liveSources = plugins.filter { !it.disabled && (it.kind == "live-web" || it.hasLive) }
+        val liveSources = plugins.filter { !it.disabled && (it.kind == "live-web" || it.hasLive || isStremioLivePlugin(it)) }
         if (enabled.isEmpty() && liveSources.isEmpty()) return@coroutineScope emptyList<LiveChannel>() to emptyList()
 
         val epgUrls = mutableSetOf<String>()
@@ -122,9 +135,75 @@ class LiveTvRepository(
             }
         }
 
+        val stremioJobs = liveSources.filter(::isStremioLivePlugin).map { plugin ->
+            async { fetchStremioTvPlugin(plugin) }
+        }
+
         val jsChannels = jsPlugins?.fetchLiveChannels(plugins).orEmpty()
-        val channels = (jobs + webJobs).awaitAll().flatten().plus(jsChannels).distinctBy { it.url }
+        val channels = (jobs + webJobs + stremioJobs).awaitAll().flatten().plus(jsChannels).distinctBy { it.url }
         channels to epgUrls.toList()
+    }
+
+    private suspend fun fetchJson(url: String, timeoutMs: Int = 8_000): JsonObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "OpenTV")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                jsonParser.parseToJsonElement(text) as? JsonObject
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun fetchStremioTvPlugin(plugin: InstalledPlugin): List<LiveChannel> {
+        val baseUrl = plugin.baseUrl.ifBlank { PluginCatalogs.stremioBaseFromUrl(plugin.url) }.trimEnd('/')
+        if (baseUrl.isBlank()) return emptyList()
+        val tvCats = plugin.catalogs.filter {
+            it.type.equals("tv", ignoreCase = true) || it.type.equals("channel", ignoreCase = true)
+        }
+        if (tvCats.isEmpty()) return emptyList()
+
+        val out = ArrayList<LiveChannel>()
+        val seenIds = HashSet<String>()
+        for ((idx, cat) in tvCats.take(8).withIndex()) {
+            val catUrl = "$baseUrl/catalog/${enc(cat.type)}/${enc(cat.id)}.json"
+            val data = fetchJson(catUrl, 8_000) ?: continue
+            val metas = data["metas"] as? JsonArray ?: continue
+            for (el in metas) {
+                val m = el as? JsonObject ?: continue
+                val metaId = m.str("id")
+                val name = m.str("name")
+                if (metaId.isBlank() || name.isBlank() || !seenIds.add(metaId)) continue
+                val firstGenre = (m["genres"] as? JsonArray)
+                    ?.firstOrNull()
+                    ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                    .orEmpty()
+                val group = firstGenre.ifBlank { cat.name.ifBlank { plugin.name.ifBlank { "TV en vivo" } } }
+                if (adultGroupRe.containsMatchIn(name) || adultGroupRe.containsMatchIn(group)) continue
+                val virtualUrl = "$STREMIO_LIVE_PREFIX${enc(baseUrl)}|${enc(cat.type)}|${enc(metaId)}"
+                out += LiveChannel(
+                    id = liveChannelId(plugin.id, virtualUrl),
+                    name = name,
+                    url = virtualUrl,
+                    logo = m.str("logo").ifBlank { m.str("poster") },
+                    group = group,
+                    tvgId = "",
+                    tvgName = name,
+                    epgUrl = "",
+                    playlistId = plugin.id,
+                    allowLan = plugin.allowLan,
+                )
+            }
+            if (idx == 0 && out.size >= 30) break
+        }
+        return out
     }
 
     /** Loads EPG "Ahora / Después" for the visible slice of channels (memory-friendly for TV). */
@@ -257,18 +336,45 @@ class LiveTvRepository(
         return res["programmes"].jsonArrayOrNull()?.mapNotNull { (it as? JsonObject)?.toProgram() }.orEmpty()
     }
 
-    /** Resolves a live channel URL (proxies via Rust when custom headers or CORS fallback needed). */
+    /** Resolves a live channel URL (Stremio TV streams + Rust proxy when headers/CORS fallback needed). */
     suspend fun resolveLiveUrl(channel: LiveChannel, forceProxy: Boolean = false): String {
+        var targetUrl = channel.url
+        var needProxy = forceProxy
         val headers = LinkedHashMap(channel.headers)
         if (channel.userAgent.isNotBlank()) headers["User-Agent"] = channel.userAgent
         if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
-        if (!forceProxy && headers.isEmpty()) return channel.url
+
+        if (targetUrl.startsWith(STREMIO_LIVE_PREFIX)) {
+            val parts = targetUrl.removePrefix(STREMIO_LIVE_PREFIX).split('|')
+            if (parts.size != 3) return ""
+            val baseUrl = dec(parts[0])
+            val type = dec(parts[1])
+            val metaId = dec(parts[2])
+            val data = fetchJson("$baseUrl/stream/${enc(type)}/${enc(metaId)}.json", 10_000) ?: return ""
+            val streams = data["streams"] as? JsonArray ?: return ""
+            val pick = streams.mapNotNull { it as? JsonObject }
+                .firstOrNull { o -> o.str("url").let { it.startsWith("http://", true) || it.startsWith("https://", true) } }
+                ?: return ""
+            targetUrl = pick.str("url")
+            val hints = pick["behaviorHints"] as? JsonObject
+            val proxyHeaders = hints?.get("proxyHeaders") as? JsonObject
+            val reqHeaders = proxyHeaders?.get("request") as? JsonObject
+            if (reqHeaders != null) {
+                for ((k, v) in reqHeaders) {
+                    val sv = (v as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                    if (k.isNotBlank() && sv.isNotBlank()) headers[k] = sv.take(512)
+                }
+            }
+            if (headers.isNotEmpty()) needProxy = true
+        }
+
+        if (!needProxy && headers.isEmpty()) return targetUrl
 
         val headerJson = buildJsonObject { headers.forEach { (key, value) -> put(key, value) } }
         val res = RustServiceBridge.callRpc(
             "resolveExternal",
             buildJsonObject {
-                put("url", channel.url)
+                put("url", targetUrl)
                 put("headers", headerJson)
                 put("forceProxy", true)
                 put("allowLan", channel.allowLan)
@@ -276,7 +382,7 @@ class LiveTvRepository(
         )
         return (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: (res["proxyPath"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: channel.url
+            ?: targetUrl
     }
 
     private fun JsonObject.toProgram(): EpgProgram? {
@@ -307,9 +413,14 @@ class LiveTvRepository(
         return out
     }
 
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun dec(s: String): String = runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
+
     private companion object {
+        const val STREMIO_LIVE_PREFIX = "stremio-live://"
         const val SUPPLEMENT_TTL_MS = 30 * 60_000L
         const val SUPPLEMENT_CACHE_MAX = 64
         const val SUPPLEMENT_NOW_NEXT_MAX = 24
+        val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
     }
 }

@@ -244,3 +244,106 @@ export const PLUGIN_CATEGORIES: Array<{ id: string; label: string }> = [
   { id: 'cine', label: 'Cine TV' },
   { id: 'documentales', label: 'Documentales' },
 ];
+
+export const COMMUNITY_CATALOG_URL =
+  'https://raw.githubusercontent.com/TechPointCLN/OpenTV/main/community-sources.json';
+
+const COMMUNITY_CACHE_KEY = 'opentv_community_catalog_v1';
+const COMMUNITY_CACHE_TTL_MS = 15 * 60_000;
+let memoryCommunity: { at: number; list: CommunityPlugin[] } | null = null;
+let inflightCommunity: Promise<CommunityPlugin[]> | null = null;
+
+function isHttpsUrl(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^https:\/\/[^\s]+$/i.test(raw.trim());
+}
+
+/** Validates a remote `community-sources.json` payload into safe `CommunityPlugin` entries. */
+export function parseCommunityCatalog(raw: unknown): CommunityPlugin[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { sources?: unknown }).sources)
+      ? (raw as { sources: unknown[] }).sources
+      : [];
+  const seen = new Set<string>();
+  const out: CommunityPlugin[] = [];
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === 'string' ? r.id.trim() : '';
+    const name = typeof r.name === 'string' ? r.name.trim() : '';
+    const url = isHttpsUrl(r.url) ? r.url.trim() : '';
+    const kind = r.kind === 'stremio' || r.kind === 'kino-js' || r.kind === 'm3u' ? r.kind : null;
+    if (!id || !name || !url || !kind || seen.has(id)) continue;
+    seen.add(id);
+    const entry: CommunityPlugin = {
+      id,
+      name,
+      url,
+      description: typeof r.description === 'string' ? r.description.trim() : '',
+      category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : 'directas',
+      kind,
+    };
+    if (isHttpsUrl(r.logo)) entry.logo = r.logo.trim();
+    if (typeof r.recommendedRank === 'number' && Number.isFinite(r.recommendedRank) && r.recommendedRank > 0) {
+      entry.recommendedRank = Math.floor(r.recommendedRank);
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+/** Synchronous catalog for instant first paint: memory/localStorage cache, else bundled fallback. */
+export function getCachedCommunityCatalog(): CommunityPlugin[] {
+  if (memoryCommunity) return memoryCommunity.list;
+  try {
+    const saved = localStorage.getItem(COMMUNITY_CACHE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved) as { at?: number; list?: unknown };
+      const list = parseCommunityCatalog(parsed?.list);
+      if (list.length > 0) {
+        memoryCommunity = { at: typeof parsed.at === 'number' ? parsed.at : 0, list };
+        return list;
+      }
+    }
+  } catch {
+    /* corrupted cache: use bundled fallback */
+  }
+  return COMMUNITY_PLUGINS;
+}
+
+/** Fetches the live community catalog from GitHub (15 min TTL), falling back to cache/bundled list. */
+export async function loadCommunityCatalog(force = false): Promise<CommunityPlugin[]> {
+  const cached = getCachedCommunityCatalog();
+  if (!force && memoryCommunity && Date.now() - memoryCommunity.at < COMMUNITY_CACHE_TTL_MS) {
+    return memoryCommunity.list;
+  }
+  if (inflightCommunity) return inflightCommunity;
+  inflightCommunity = (async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      try {
+        const res = await fetch(COMMUNITY_CATALOG_URL, { cache: 'no-store', signal: ctrl.signal });
+        if (!res.ok) return cached;
+        const json: unknown = await res.json();
+        const list = parseCommunityCatalog(json);
+        if (list.length === 0) return cached;
+        const now = Date.now();
+        memoryCommunity = { at: now, list };
+        try {
+          localStorage.setItem(COMMUNITY_CACHE_KEY, JSON.stringify({ at: now, list }));
+        } catch {
+          /* ignore quota errors */
+        }
+        return list;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return cached;
+    } finally {
+      inflightCommunity = null;
+    }
+  })();
+  return inflightCommunity;
+}

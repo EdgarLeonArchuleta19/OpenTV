@@ -24,6 +24,7 @@ import {
 import type { EpgNowNext, EpgProgram, InstalledPlugin, LiveChannel, M3uPlaylist } from '../types/models';
 import {
   epgKeyOf,
+  isStremioLivePlugin,
   loadChannelSchedule12h,
   loadEpgNowNext,
   loadLiveChannels,
@@ -318,7 +319,7 @@ const LiveTvScreenView: React.FC<LiveTvScreenProps> = ({
   // Source scope: M3U lists and live-web/live plugins appear as selectable sources.
   const enabledPlaylists = useMemo(() => playlists.filter((p) => p.enabled && p.url), [playlists]);
   const enabledLivePlugins = useMemo(
-    () => plugins.filter((p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive))),
+    () => plugins.filter((p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive) || isStremioLivePlugin(p))),
     [plugins],
   );
   const sourceCount = enabledPlaylists.length + enabledLivePlugins.length;

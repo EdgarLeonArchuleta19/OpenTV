@@ -9,6 +9,7 @@ import type {
 import { desktopApi } from './tauri';
 import { jsPluginRunner } from './jsPlugins';
 import { guessGuideCountry, isPlaceholderGuide } from './liveSchedule';
+import { stremioBaseFromUrl } from './catalogs';
 
 const ADULT_RE = /\b(xxx|adult|adulto|adultos|porn|porno|erotic|erotico|18\+|\+18|onlyfans|sex|hentai|nsfw)\b/i;
 
@@ -53,9 +54,16 @@ const EPG_TTL_MS = 5 * 60_000;
 const channelCache = new Map<string, { at: number; value: ChannelList }>();
 const epgCache = new Map<string, { at: number; value: Record<string, EpgNowNext> }>();
 
+const STREMIO_LIVE_PREFIX = 'stremio-live://';
+
+export function isStremioLivePlugin(p: InstalledPlugin): boolean {
+  if (p.disabled || p.kind !== 'stremio') return false;
+  return (p.catalogs || []).some((c) => c.type === 'tv' || c.type === 'channel');
+}
+
 function livePlugins(plugins: InstalledPlugin[]): InstalledPlugin[] {
   return plugins.filter(
-    (p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive)),
+    (p) => !p.disabled && (p.kind === 'live-web' || Boolean(p.hasLive) || isStremioLivePlugin(p)),
   );
 }
 
@@ -211,8 +219,13 @@ async function fetchLiveChannels(playlists: M3uPlaylist[], plugins: InstalledPlu
     return result.channels.map((row) => pluginChannel(plugin, row, epgUrls));
   });
 
+  const stremioTvSources = sources.filter(isStremioLivePlugin);
+  const stremioTvBatches = await Promise.all(
+    stremioTvSources.map((plugin) => fetchStremioTvPlugin(plugin)),
+  );
+
   const seen = new Set<string>();
-  const channels = [...batches.flat(), ...webBatches.flat(), ...jsChannels].filter((c) => {
+  const channels = [...batches.flat(), ...webBatches.flat(), ...jsChannels, ...stremioTvBatches.flat()].filter((c) => {
     if (ADULT_RE.test(c.name) || ADULT_RE.test(c.group)) return false;
     if (seen.has(c.url)) return false;
     seen.add(c.url);
@@ -220,6 +233,65 @@ async function fetchLiveChannels(playlists: M3uPlaylist[], plugins: InstalledPlu
   });
 
   return { channels, epgUrls: Array.from(epgUrls) };
+}
+
+async function fetchJsonTimeout(url: string, ms = 8000): Promise<Record<string, unknown> | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchStremioTvPlugin(plugin: InstalledPlugin): Promise<LiveChannel[]> {
+  const baseUrl = (plugin.baseUrl || stremioBaseFromUrl(plugin.url)).replace(/\/+$/, '');
+  if (!baseUrl) return [];
+  const tvCats = (plugin.catalogs || []).filter((c) => c.type === 'tv' || c.type === 'channel');
+  if (tvCats.length === 0) return [];
+
+  const out: LiveChannel[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < Math.min(tvCats.length, 8); i++) {
+    const cat = tvCats[i];
+    const catUrl = `${baseUrl}/catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`;
+    const data = await fetchJsonTimeout(catUrl, 8000);
+    const metas = Array.isArray(data?.metas) ? (data.metas as Array<Record<string, unknown>>) : [];
+    for (const m of metas) {
+      const metaId = String(m.id || '').trim();
+      const name = String(m.name || '').trim();
+      if (!metaId || !name || seenIds.has(metaId)) continue;
+      seenIds.add(metaId);
+      const genres = Array.isArray(m.genres) ? m.genres.map((g) => String(g || '').trim()).filter(Boolean) : [];
+      const group = genres[0] || cat.name || plugin.name || 'TV en vivo';
+      if (ADULT_RE.test(name) || ADULT_RE.test(group)) continue;
+      const virtualUrl = `${STREMIO_LIVE_PREFIX}${encodeURIComponent(baseUrl)}|${encodeURIComponent(cat.type)}|${encodeURIComponent(metaId)}`;
+      out.push({
+        id: liveChannelId(plugin.id, virtualUrl),
+        name,
+        url: virtualUrl,
+        logo: String(m.logo || m.poster || '').trim(),
+        group,
+        tvgId: '',
+        tvgName: name,
+        epgUrl: '',
+        userAgent: '',
+        referrer: '',
+        headers: {},
+        playlistId: plugin.id,
+        allowLan: Boolean(plugin.allowLan),
+      });
+    }
+    // If the first catalog is already an all-channels master list, skip redundant category fetches.
+    if (i === 0 && out.length >= 30) break;
+  }
+  return out;
 }
 
 function parseProgram(raw: Record<string, unknown> | undefined): EpgProgram | undefined {
@@ -384,16 +456,45 @@ export async function loadSupplementNowNext(
 }
 
 export async function resolveLiveStream(channel: LiveChannel, forceProxy = false): Promise<string> {
+  let targetUrl = channel.url;
   const headers: Record<string, string> = { ...(channel.headers || {}) };
   if (channel.userAgent) headers['User-Agent'] = channel.userAgent;
   if (channel.referrer) headers['Referer'] = channel.referrer;
-  if (!forceProxy && Object.keys(headers).length === 0) return channel.url;
+
+  if (targetUrl.startsWith(STREMIO_LIVE_PREFIX)) {
+    const parts = targetUrl.slice(STREMIO_LIVE_PREFIX.length).split('|');
+    if (parts.length !== 3) return '';
+    const [baseUrl, type, metaId] = parts.map((p) => {
+      try {
+        return decodeURIComponent(p);
+      } catch {
+        return p;
+      }
+    });
+    const streamUrl = `${baseUrl}/stream/${encodeURIComponent(type)}/${encodeURIComponent(metaId)}.json`;
+    const data = await fetchJsonTimeout(streamUrl, 10000);
+    const streams = Array.isArray(data?.streams) ? (data.streams as Array<Record<string, unknown>>) : [];
+    const pick = streams.find((s) => typeof s.url === 'string' && /^https?:\/\//i.test(s.url.trim()));
+    if (!pick || typeof pick.url !== 'string') return '';
+    targetUrl = pick.url.trim();
+    const hints = pick.behaviorHints as { proxyHeaders?: { request?: Record<string, unknown> } } | undefined;
+    const reqHeaders = hints?.proxyHeaders?.request;
+    if (reqHeaders && typeof reqHeaders === 'object') {
+      for (const [k, v] of Object.entries(reqHeaders)) {
+        if (typeof v === 'string' && v.trim()) headers[k] = v.trim();
+      }
+    }
+    // Proxy Stremio TV streams through Rust so HTTP streams and CORS-restricted CDNs play cleanly.
+    forceProxy = true;
+  }
+
+  if (!forceProxy && Object.keys(headers).length === 0) return targetUrl;
 
   const res = await desktopApi.service<{ url?: string; proxyPath?: string }>('resolveExternal', {
-    url: channel.url,
+    url: targetUrl,
     headers,
     forceProxy: true,
     allowLan: Boolean(channel.allowLan),
   });
-  return res?.proxyPath || res?.url || channel.url;
+  return res?.proxyPath || res?.url || targetUrl;
 }

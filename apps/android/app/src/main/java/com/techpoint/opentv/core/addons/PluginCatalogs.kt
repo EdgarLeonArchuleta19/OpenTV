@@ -3,6 +3,17 @@ package com.techpoint.opentv.core.addons
 import com.techpoint.opentv.core.model.CommunityPlugin
 import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.M3uPlaylist
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Built-in plugins, community recommendations, preset M3U lists and kino JS domain maps
@@ -403,4 +414,91 @@ object PluginCatalogs {
         "cine" to "Cine TV",
         "documentales" to "Documentales",
     )
+
+    const val COMMUNITY_CATALOG_URL =
+        "https://raw.githubusercontent.com/TechPointCLN/OpenTV/main/community-sources.json"
+
+    private const val COMMUNITY_CACHE_TTL_MS = 15L * 60_000L
+    private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
+    @Volatile private var cachedCommunity: Pair<Long, List<CommunityPlugin>>? = null
+
+    private fun isHttps(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) && !url.any { it.isWhitespace() }
+
+    /** Validates a remote `community-sources.json` payload into safe [CommunityPlugin] entries. */
+    fun parseCommunityCatalog(rawJson: String): List<CommunityPlugin> {
+        val root = runCatching { jsonParser.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
+        val arr = when (root) {
+            is JsonArray -> root
+            is JsonObject -> root["sources"] as? JsonArray
+            else -> null
+        } ?: return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<CommunityPlugin>(arr.size)
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val url = (o["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val kind = (o["kind"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty() || name.isEmpty() || !isHttps(url)) continue
+            if (kind != "stremio" && kind != "kino-js" && kind != "m3u") continue
+            if (!seen.add(id)) continue
+            val desc = (o["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val cat = (o["category"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifEmpty { "directas" }
+            val logoRaw = (o["logo"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val logo = if (isHttps(logoRaw)) logoRaw else ""
+            val rec = (o["recommendedRank"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 } ?: 0
+            val tvEss = (o["tvEssential"] as? JsonPrimitive)?.booleanOrNull ?: true
+            val pcOnly = (o["pcOnly"] as? JsonPrimitive)?.booleanOrNull ?: false
+            out += CommunityPlugin(
+                id = id,
+                name = name,
+                url = url,
+                description = desc,
+                category = cat,
+                kind = kind,
+                logo = logo,
+                recommendedRankTv = rec,
+                recommendedRankPhone = rec,
+                tvEssential = tvEss,
+                pcOnly = pcOnly,
+            )
+        }
+        return out
+    }
+
+    /** Instant list for first paint: last fetched remote catalog, else bundled fallback. */
+    fun cachedCommunityOrDefault(): List<CommunityPlugin> = cachedCommunity?.second ?: CommunityCatalog
+
+    /** Fetches the live community catalog from GitHub (15 min TTL), falling back to bundled list. */
+    suspend fun loadCommunityCatalog(force: Boolean = false): List<CommunityPlugin> {
+        val hit = cachedCommunity
+        if (!force && hit != null && System.currentTimeMillis() - hit.first < COMMUNITY_CACHE_TTL_MS) {
+            return hit.second
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(COMMUNITY_CATALOG_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "OpenTV")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return@runCatching emptyList()
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    parseCommunityCatalog(text)
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (fetched.isNotEmpty()) {
+            cachedCommunity = System.currentTimeMillis() to fetched
+            return fetched
+        }
+        return hit?.second ?: CommunityCatalog
+    }
 }

@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 const GITHUB_API: &str =
-    "https://api.github.com/repos/EdgarLeonArchuleta19/OpenTV/releases/latest";
+    "https://api.github.com/repos/TechPointCLN/OpenTV/releases/latest";
 const CHECK_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub type InstallCallback = Arc<dyn Fn(&str) -> Value + Send + Sync>;
@@ -108,7 +108,7 @@ impl AppUpdater {
             .to_string();
         let html_url = release["html_url"]
             .as_str()
-            .unwrap_or("https://github.com/EdgarLeonArchuleta19/OpenTV/releases/latest")
+            .unwrap_or("https://github.com/TechPointCLN/OpenTV/releases/latest")
             .to_string();
         let asset = pick_asset(release["assets"].as_array(), &self.abi);
         let asset_name = asset
@@ -533,10 +533,10 @@ mod tests {
     #[test]
     fn picks_matching_android_abi_or_universal() {
         let assets = vec![
-            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
-            json!({"name": "OpenTV-2.0.0.apk", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0.apk"}),
-            json!({"name": "OpenTV-2.0.0-firetv-armv7.apk", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-firetv-armv7.apk"}),
-            json!({"name": "OpenTV-2.0.0-arm64.apk", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-arm64.apk"}),
+            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
+            json!({"name": "OpenTV-2.0.0.apk", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0.apk"}),
+            json!({"name": "OpenTV-2.0.0-firetv-armv7.apk", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-firetv-armv7.apk"}),
+            json!({"name": "OpenTV-2.0.0-arm64.apk", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-arm64.apk"}),
         ];
         assert_eq!(
             pick_asset(Some(&assets), "armeabi-v7a").unwrap()["name"],
@@ -553,8 +553,8 @@ mod tests {
 
         // Single universal APK named for Fire TV + Android TV + Android Mobile matches every device ABI
         let single_universal = vec![
-            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
-            json!({"name": "OpenTV-2.0.0-FireTV-AndroidTV-Mobile.apk", "browser_download_url": "https://github.com/EdgarLeonArchuleta19/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-FireTV-AndroidTV-Mobile.apk"}),
+            json!({"name": "OpenTV-Setup-2.0.0.exe", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-Setup-2.0.0.exe"}),
+            json!({"name": "OpenTV-2.0.0-FireTV-AndroidTV-Mobile.apk", "browser_download_url": "https://github.com/TechPointCLN/OpenTV/releases/download/v2.0.0/OpenTV-2.0.0-FireTV-AndroidTV-Mobile.apk"}),
         ];
         assert_eq!(
             pick_asset(Some(&single_universal), "armeabi-v7a").unwrap()["name"],
