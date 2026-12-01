@@ -2,8 +2,11 @@ import { ACCENTS } from './catalogs';
 
 export type ThemeId = 'dark' | 'light';
 
-/** WebView zoom applied by "Texto aumentado" (+12 % on every screen, Ajustes included). */
-export const TEXT_LARGE_ZOOM = 1.12;
+/** Default PC WebView zoom (+8 %) so icons and text stay comfortable to read on desktop screens. */
+export const TEXT_NORMAL_ZOOM = 1.08;
+
+/** WebView zoom applied by "Texto aumentado" (+18 % on every screen, Ajustes included). */
+export const TEXT_LARGE_ZOOM = 1.18;
 
 /** Window background per theme, mirrored by the native window (`desktop_appearance`). */
 export const THEME_WINDOW_BG: Record<ThemeId, string> = {
@@ -49,7 +52,7 @@ export function accentLabel(accentId: string, label: string, theme: ThemeId): st
 
 /** WebView zoom factor for the "Tamaño del texto" setting. */
 export function zoomFor(textLarge: boolean): number {
-  return textLarge ? TEXT_LARGE_ZOOM : 1;
+  return textLarge ? TEXT_LARGE_ZOOM : TEXT_NORMAL_ZOOM;
 }
 
 /** sRGB relative luminance of a `#rrggbb` colour (WCAG 2.x). */

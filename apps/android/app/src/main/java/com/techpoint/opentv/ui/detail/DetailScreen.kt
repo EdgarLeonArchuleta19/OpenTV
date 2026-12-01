@@ -520,6 +520,7 @@ fun DetailScreen(
                                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = if (isFavorite) "Quitar de favoritos" else "Añadir a favoritos",
                                     selected = isFavorite,
+                                    useAccentFill = true,
                                     onClick = { onToggleFavorite(item) },
                                 )
                             }
@@ -528,11 +529,12 @@ fun DetailScreen(
                                     icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                     contentDescription = if (inMyList) "En Mi lista" else "Mi lista",
                                     selected = inMyList,
+                                    useAccentFill = true,
                                     onClick = { onToggleMyList(item) },
                                 )
                             }
                             item {
-                                OpenTvGlassButton(
+                                OpenTvPrimaryButton(
                                     text = "Cambiar fuentes",
                                     icon = Icons.Rounded.FilterList,
                                     onClick = { triggerPlay(defaultEpisode, forcePicker = true) },
@@ -543,6 +545,7 @@ fun DetailScreen(
                                     OpenTvRoundIconButton(
                                         icon = Icons.Rounded.Download,
                                         contentDescription = "Descargar",
+                                        useAccentFill = true,
                                         onClick = { triggerDownload(defaultEpisode) },
                                     )
                                 }
@@ -592,6 +595,7 @@ fun DetailScreen(
                         episode = ep,
                         progress = epProgress?.progress ?: 0f,
                         badge = resumeBadge(resumeTarget, ep),
+                        fallbackThumb = item.backdrop.ifBlank { item.poster },
                         onPlay = { triggerPlay(ep, forcePicker = false) },
                         onPickSource = { triggerPlay(ep, forcePicker = true) },
                         modifier = Modifier.padding(horizontal = hPad),
@@ -814,6 +818,7 @@ private fun EpisodeRowCard(
     episode: Episode,
     progress: Float,
     badge: String = "",
+    fallbackThumb: String = "",
     onPlay: () -> Unit,
     onPickSource: () -> Unit,
     modifier: Modifier = Modifier,
@@ -847,6 +852,7 @@ private fun EpisodeRowCard(
         ) {
             EpisodeThumb(
                 url = episode.thumbnail,
+                fallbackUrl = fallbackThumb,
                 label = "T${episode.season} · E${episode.number}",
                 targetWidthPx = 320,
                 modifier = Modifier.fillMaxSize(),

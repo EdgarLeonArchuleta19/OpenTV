@@ -20,15 +20,14 @@ data class PlaybackEnv(
     val linkMbps: Double = 0.0,
     /** Metered/cellular network or data saver. */
     val constrained: Boolean = false,
-    /** Android TV / Fire TV: auto quality is always HD (720p) so titles start faster. */
+    /** Android TV / Fire TV: auto quality prefers Full HD (1080p), falling back to 720p. */
     val isTv: Boolean = false,
 )
 
 /**
- * Owner rule (same as the PC `deviceProfile.ts`): a capable device on a fast
- * connection prefers Full HD (1080p); low RAM / 32-bit Fire TV Sticks or slow
- * networks prefer HD (720p). TVs (Fire TV / Android TV) always prefer HD (720p) so
- * everything loads faster. Auto never picks 4K: that is a manual choice.
+ * Owner rule: TVs (Fire TV / Android TV) and capable devices on a fast connection prefer
+ * Full HD (1080p) with 720p as immediate fallback when no good 1080p source is available.
+ * Slow/constrained networks and low-RAM phones prefer HD (720p). Auto never picks 4K.
  */
 object PlaybackProfile {
     /** Comfortable headroom for a 1080p HLS ladder (≈ 5 Mbit/s top variant). */
@@ -94,14 +93,15 @@ object PlaybackProfile {
 
     /** "1080p" or "720p" for `SourcePrefs.quality == "auto"`. */
     fun autoTarget(env: PlaybackEnv): String {
-        if (env.isTv) return "720p"
         if (env.constrained) return "720p"
-        // Fire TV Stick 1 GB (armeabi-v7a, low RAM): 1080p HLS + Compose UI runs out of memory.
+        if (env.measuredMbps > 0.0 && env.measuredMbps < FULL_HD_MIN_MBPS) return "720p"
+        if (env.measuredMbps <= 0.0 && env.linkMbps > 0.0 && env.linkMbps < FULL_HD_MIN_MBPS) return "720p"
+        // TV prioritizes 1080p (with 720p as immediate #2 fallback in QualityPoints["1080p"]).
+        if (env.isTv) return "1080p"
+        // Low-RAM / 32-bit mobile devices fall back to 720p.
         if (env.lowRamDevice) return "720p"
         if (env.totalRamMb in 1 until 1_800) return "720p"
         if (!env.is64Bit && env.totalRamMb in 1 until 3_000) return "720p"
-        if (env.measuredMbps > 0.0) return if (env.measuredMbps >= FULL_HD_MIN_MBPS) "1080p" else "720p"
-        if (env.linkMbps > 0.0 && env.linkMbps < FULL_HD_MIN_MBPS) return "720p"
         return "1080p"
     }
 }

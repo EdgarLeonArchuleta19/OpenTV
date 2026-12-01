@@ -743,6 +743,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     );
                   }
                   const thumb = resizedImageUrl(ep.thumbnail, 440);
+                  const fallbackThumb = resizedImageUrl(item.backdrop || item.poster, 440);
                   return (
                     <div
                       key={ep.id}
@@ -754,6 +755,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                       <div className="relative aspect-video w-full overflow-hidden bg-elev">
                         <EpisodeThumb
                           src={thumb}
+                          fallbackSrc={fallbackThumb}
                           label={`T${ep.season} · E${ep.number}`}
                           imgClassName="transition duration-300 group-hover:scale-[1.03]"
                         />

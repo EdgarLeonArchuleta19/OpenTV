@@ -26,12 +26,13 @@ class PlaybackProfileTest {
     }
 
     @Test
-    fun `tv always targets 720p automatically but an explicit choice wins`() {
+    fun `tv targets 1080p automatically with 720p fallback on slow net`() {
         val tvShield = shield.copy(isTv = true)
-        assertEquals("720p", PlaybackProfile.autoTarget(tvShield))
-        assertEquals("720p", PlaybackProfile.autoTarget(fireTvStick1Gb.copy(isTv = true)))
-        assertEquals("720p", SourceRanker.effectiveTarget(SourcePrefs(quality = "auto"), tvShield))
-        assertEquals("1080p", SourceRanker.effectiveTarget(SourcePrefs(quality = "1080p"), tvShield))
+        assertEquals("1080p", PlaybackProfile.autoTarget(tvShield))
+        assertEquals("1080p", PlaybackProfile.autoTarget(fireTvStick1Gb.copy(isTv = true)))
+        assertEquals("720p", PlaybackProfile.autoTarget(capableSlowNet.copy(isTv = true)))
+        assertEquals("1080p", SourceRanker.effectiveTarget(SourcePrefs(quality = "auto"), tvShield))
+        assertEquals("720p", SourceRanker.effectiveTarget(SourcePrefs(quality = "720p"), tvShield))
         // Phones keep the device / network rule.
         assertEquals("1080p", PlaybackProfile.autoTarget(shield))
     }

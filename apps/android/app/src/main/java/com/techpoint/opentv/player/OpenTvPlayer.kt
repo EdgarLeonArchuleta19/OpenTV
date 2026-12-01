@@ -855,7 +855,7 @@ class OpenTvPlayer(
                         torrentPeers = peers,
                         torrentSpeedMbps = mbps,
                         torrentProgressPct = pct,
-                        statusBanner = if (it.isBuffering) "Torrent · $peers pares · ${String.format("%.1f", bps / 1_048_576.0)} MB/s" else "",
+                        statusBanner = if (it.isBuffering) "Cargando video…" else "",
                     )
                 }
                 delay(1200)

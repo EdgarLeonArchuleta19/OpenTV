@@ -135,8 +135,9 @@ fun OpenTvImage(
 }
 
 /**
- * Episode still that falls back to the generic OpenTV artwork (logo + "T1 · E3") when the
- * episode has no picture or it fails to load. Fills its parent box.
+ * Episode still that falls back to the series backdrop ([fallbackUrl]) when the episode has
+ * no picture or fails to load, and only shows the generic OpenTV artwork (logo + "T1 · E3")
+ * when both are unavailable. Fills its parent box.
  */
 @Composable
 fun EpisodeThumb(
@@ -144,15 +145,27 @@ fun EpisodeThumb(
     label: String,
     modifier: Modifier = Modifier,
     targetWidthPx: Int = 320,
+    fallbackUrl: String? = null,
 ) {
-    var failed by remember(url) { mutableStateOf(false) }
-    if (!url.isNullOrBlank() && !failed) {
+    var primaryFailed by remember(url) { mutableStateOf(false) }
+    var fallbackFailed by remember(fallbackUrl) { mutableStateOf(false) }
+    val primaryOk = !url.isNullOrBlank() && !primaryFailed
+    val fallbackOk = !fallbackUrl.isNullOrBlank() && fallbackUrl != url && !fallbackFailed
+    val activeUrl = when {
+        primaryOk -> url
+        fallbackOk -> fallbackUrl
+        else -> null
+    }
+    if (!activeUrl.isNullOrBlank()) {
         OpenTvImage(
-            url = url,
+            url = activeUrl,
             contentDescription = null,
             targetWidthPx = targetWidthPx,
             modifier = modifier,
-            onError = { failed = true },
+            onError = {
+                if (activeUrl == url) primaryFailed = true
+                else fallbackFailed = true
+            },
         )
         return
     }
@@ -724,18 +737,19 @@ fun OpenTvRoundIconButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     tintOverride: Color? = null,
+    useAccentFill: Boolean = false,
     size: Dp = 44.dp,
 ) {
     val ui = LocalOpenTvUi.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val bg = when {
-        focused -> ui.accent.color
+        focused || useAccentFill -> ui.accent.color
         selected -> OpenTvColors.Content.copy(alpha = 0x30 / 255f)
         else -> if (OpenTvColors.isLight) OpenTvColors.CardSurface else Color(0x80141418)
     }
     val fg = when {
-        focused -> ui.accent.onAccent
+        focused || useAccentFill -> ui.accent.onAccent
         tintOverride != null -> tintOverride
         else -> OpenTvColors.Content
     }
@@ -747,8 +761,8 @@ fun OpenTvRoundIconButton(
             .clip(CircleShape)
             .background(bg)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) ui.accent.color else OpenTvColors.Content.copy(alpha = 0.4f),
+                width = if (focused) 2.5.dp else if (useAccentFill) 0.dp else 1.dp,
+                color = if (focused) OpenTvColors.FocusRing else if (useAccentFill) Color.Transparent else OpenTvColors.Content.copy(alpha = 0.4f),
                 shape = CircleShape,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),

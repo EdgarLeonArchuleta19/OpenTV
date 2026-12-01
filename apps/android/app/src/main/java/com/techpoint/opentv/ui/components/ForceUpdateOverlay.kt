@@ -1,6 +1,7 @@
 package com.techpoint.opentv.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,13 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -39,11 +38,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.techpoint.opentv.BuildConfig
+import com.techpoint.opentv.R
 import com.techpoint.opentv.service.RustServiceBridge
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
@@ -166,92 +170,104 @@ fun ForceUpdateOverlay(
         }
     }
 
-    // Mint text is too light on the light canvas: a darker green there.
-    val mint = if (OpenTvColors.isLight) Color(0xFF15803D) else OpenTvColors.MintGreen
+    @Suppress("UNUSED_VARIABLE")
+    val unusedNotes = releaseNotes
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .background(OpenTvColors.BgCanvas.copy(alpha = 0xF8 / 255f))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        ui.accent.color.copy(alpha = 0.08f),
+                        OpenTvColors.BgCanvas,
+                        OpenTvColors.BgCanvas,
+                    ),
+                ),
+            )
+            .background(OpenTvColors.BgCanvas.copy(alpha = 0.88f))
             .padding(horizontal = if (ui.isTv) 48.dp else 20.dp, vertical = 24.dp),
     ) {
-        val cardShape = RoundedCornerShape(20.dp)
+        val cardShape = RoundedCornerShape(26.dp)
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 440.dp)
                 .fillMaxWidth()
                 .clip(cardShape)
                 .background(if (OpenTvColors.isLight) OpenTvColors.Sheet else Color(0xFF141418))
                 .border(1.dp, OpenTvColors.GlassBorderStrong, cardShape)
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(horizontal = 28.dp, vertical = 30.dp),
         ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(OpenTvColors.fg(0.06f))
+                    .border(1.dp, OpenTvColors.GlassBorder, RoundedCornerShape(18.dp)),
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_opentv_logo),
+                    contentDescription = "OpenTV",
+                    colorFilter = ColorFilter.tint(OpenTvColors.Content),
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Text(
+                text = "Nueva versión disponible",
+                color = OpenTvColors.Content,
+                fontSize = if (ui.isTv) 24.sp else 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(10.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(OpenTvColors.fg(0.06f))
+                    .border(1.dp, OpenTvColors.GlassBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(Color(0x1A7EE2A8)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = mint,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Column {
-                    Text(
-                        text = "ACTUALIZACIÓN OBLIGATORIA",
-                        color = mint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                    )
-                    Text(
-                        text = "Nueva versión v$latestVersion",
-                        color = OpenTvColors.Content,
-                        fontSize = if (ui.isTv) 22.sp else 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    color = OpenTvColors.TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = OpenTvColors.TextMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "v$latestVersion",
+                    color = ui.accent.color,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
 
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Para mantener compatibilidad, seguridad y la mejor reproducción, OpenTV solo funciona con la versión más reciente. Tu versión actual (v${BuildConfig.VERSION_NAME}) debe actualizarse para continuar.",
+                text = "Actualiza OpenTV para continuar con las últimas mejoras.",
                 color = OpenTvColors.TextSecondary,
-                fontSize = 13.5.sp,
-                lineHeight = 19.sp,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
             )
 
-            if (releaseNotes.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(OpenTvColors.Content.copy(alpha = 0x0A / 255f))
-                        .border(0.5.dp, OpenTvColors.GlassBorder, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                ) {
-                    Text(
-                        text = releaseNotes,
-                        color = OpenTvColors.TextMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 5,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                    )
-                }
-            }
-
             if (phase == "downloading" || phase == "installing" || phase == "ready") {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(20.dp))
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
@@ -259,11 +275,11 @@ fun ForceUpdateOverlay(
                     Text(
                         text = when (phase) {
                             "installing" -> "Abriendo instalador…"
-                            "ready" -> "Descarga lista para instalar"
-                            else -> "Descargando actualización…"
+                            "ready" -> "Listo para instalar"
+                            else -> "Descargando…"
                         },
                         color = OpenTvColors.Content,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
@@ -272,8 +288,8 @@ fun ForceUpdateOverlay(
                         } else {
                             "${if (phase == "downloading") progressPct else 100}%"
                         },
-                        color = mint,
-                        fontSize = 12.5.sp,
+                        color = OpenTvColors.TextSecondary,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -281,7 +297,7 @@ fun ForceUpdateOverlay(
                 LinearProgressIndicator(
                     progress = { (if (phase == "downloading") progressPct else 100) / 100f },
                     color = ui.accent.color,
-                    trackColor = OpenTvColors.Content.copy(alpha = 0x26 / 255f),
+                    trackColor = OpenTvColors.Content.copy(alpha = 0x22 / 255f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
@@ -290,7 +306,7 @@ fun ForceUpdateOverlay(
             }
 
             if (errorMsg.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -299,11 +315,16 @@ fun ForceUpdateOverlay(
                         .border(0.5.dp, Color(0x4DEF4444), RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 ) {
-                    Text(text = errorMsg, color = if (OpenTvColors.isLight) Color(0xFFB42318) else Color(0xFFFFB4B4), fontSize = 12.sp, lineHeight = 17.sp)
+                    Text(
+                        text = errorMsg,
+                        color = if (OpenTvColors.isLight) Color(0xFFB42318) else Color(0xFFFFB4B4),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(22.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

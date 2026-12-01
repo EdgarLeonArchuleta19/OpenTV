@@ -787,6 +787,7 @@ export const App: React.FC = () => {
             <ForceUpdateGate
               currentVersion={getAppVersion()}
               status={updateStatus}
+              isFullscreen={isFullscreen}
               onDownload={() => void desktopApi.update('download').then((st) => st?.state && setUpdateStatus(st))}
               onInstall={() => void desktopApi.update('install').then((st) => st?.state && setUpdateStatus(st))}
               onRetryCheck={() => void desktopApi.update('check').then((st) => st?.state && setUpdateStatus(st))}

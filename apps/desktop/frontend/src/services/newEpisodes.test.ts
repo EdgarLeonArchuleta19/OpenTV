@@ -38,7 +38,7 @@ describe('newEpisodes', () => {
     expect(hit).toMatchObject({ season: 2, episode: 3, airDate: '2026-11-28' });
   });
 
-  it('skips episodes already finished by the viewer', () => {
+  it('never flags the last watched/in-progress episode or any earlier episode as new', () => {
     const eps = [ep(2, 2, '2026-11-20'), ep(2, 3, '2026-11-28')];
     const progress: WatchProgress[] = [
       {
@@ -50,13 +50,33 @@ describe('newEpisodes', () => {
         season: 2,
         episode: 3,
         episodeTitle: 'Cap 3',
+        positionMs: 400_000,
+        durationMs: 1_440_000,
+        updatedAt: 100,
+      },
+    ];
+    expect(pickNewEpisode(show, eps, progress, '2026-11-30')).toBeNull();
+  });
+
+  it('flags a newly aired episode strictly after the last watched episode', () => {
+    const eps = [ep(2, 2, '2026-11-20'), ep(2, 3, '2026-11-28')];
+    const progress: WatchProgress[] = [
+      {
+        itemId: show.id,
+        type: 'anime',
+        title: show.title,
+        poster: show.poster,
+        backdrop: show.backdrop,
+        season: 2,
+        episode: 2,
+        episodeTitle: 'Cap 2',
         positionMs: 1_380_000,
         durationMs: 1_440_000,
         updatedAt: 100,
       },
     ];
     const hit = pickNewEpisode(show, eps, progress, '2026-11-30');
-    expect(hit).toMatchObject({ season: 2, episode: 2 });
+    expect(hit).toMatchObject({ season: 2, episode: 3, airDate: '2026-11-28' });
   });
 
   it('returns null when only old or future episodes exist', () => {

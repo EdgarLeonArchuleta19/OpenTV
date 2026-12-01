@@ -1544,6 +1544,10 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
     () => (nextEpisode?.thumbnail ? resizedImageUrl(nextEpisode.thumbnail, 480) : ''),
     [nextEpisode?.thumbnail],
   );
+  const nextStillFallback = useMemo(
+    () => resizedImageUrl(item.backdrop || item.poster, 480),
+    [item.backdrop, item.poster],
+  );
 
   // Manual subtitle search (SubtitleCat via Rust) — runs only when the user presses "Buscar".
   const searchMoreSubtitles = useCallback(async () => {
@@ -2201,7 +2205,11 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           <div className="flex w-full max-w-5xl items-end gap-8">
             {nextEpisode && (
               <div className="relative hidden aspect-video w-[340px] shrink-0 overflow-hidden rounded-2xl border border-white/12 shadow-2xl md:block">
-                <EpisodeThumb src={nextStill} label={`T${nextEpisode.season} · E${nextEpisode.number}`} />
+                <EpisodeThumb
+                  src={nextStill}
+                  fallbackSrc={nextStillFallback}
+                  label={`T${nextEpisode.season} · E${nextEpisode.number}`}
+                />
               </div>
             )}
             <div className="min-w-0 flex-1">

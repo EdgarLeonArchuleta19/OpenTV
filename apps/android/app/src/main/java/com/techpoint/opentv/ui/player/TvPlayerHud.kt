@@ -1,6 +1,7 @@
 package com.techpoint.opentv.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
@@ -30,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,88 +41,104 @@ import androidx.compose.ui.unit.sp
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 
 /**
- * OpenTV v1 TV player HUD (`10-teles.css` 141-219). Nothing here is focusable:
- * ←/→ seek, OK play/pause, ↓ opens audio/subtitles, ↑ episodes.
+ * TV player HUD matching PC layout: title at the top (no technical quality/peer info),
+ * seekbar + playback controls + prominent directional hints at the bottom.
+ * Nothing here is focusable: ←/→ seek, OK play/pause, ↓ audio/subtitles, ↑ episodes.
  */
 @Composable
 fun TvPlayerHud(
     title: String,
-    subtitle: String,
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
     hasEpisodes: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(300.dp)
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.34f to Color(0x59000000),
-                    0.66f to Color(0xC7000000),
-                    1f to Color(0xF0000000),
-                ),
-            ),
-    ) {
-        Column(
+    Box(modifier = modifier.fillMaxSize()) {
+        // Top gradient bar with the title (same position as PC).
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(start = 60.dp, end = 60.dp, bottom = 26.dp),
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xDB000000),
+                        0.65f to Color(0x66000000),
+                        1f to Color.Transparent,
+                    ),
+                )
+                .padding(start = 60.dp, end = 60.dp, top = 32.dp, bottom = 40.dp),
         ) {
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 27.sp,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Color(0xA6FFFFFF), fontSize = 13.sp, maxLines = 1)
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatHudTime(positionMs), color = Color.White, fontSize = 15.sp, style = TabularStyle)
-                Spacer(Modifier.width(14.dp))
-                SeekBar(
-                    fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(14.dp))
-                Text(formatHudTime(durationMs), color = Color(0xB3FFFFFF), fontSize = 15.sp, style = TabularStyle)
-            }
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    HudCircle(size = 42, filled = false) {
-                        Icon(Icons.Rounded.Replay10, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
-                    HudCircle(size = 56, filled = true) {
-                        Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            null,
-                            tint = Color(0xFF0E0E11),
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    HudCircle(size = 42, filled = false) {
-                        Icon(Icons.Rounded.Forward10, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
+        }
+
+        // Bottom gradient bar with seekbar, transport indicators and prominent directional hints.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(220.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.38f to Color(0x66000000),
+                        0.72f to Color(0xCC000000),
+                        1f to Color(0xF2000000),
+                    ),
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = 60.dp, end = 60.dp, bottom = 28.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatHudTime(positionMs), color = Color.White, fontSize = 15.sp, style = TabularStyle)
+                    Spacer(Modifier.width(14.dp))
+                    SeekBar(
+                        fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(formatHudTime(durationMs), color = Color(0xB3FFFFFF), fontSize = 15.sp, style = TabularStyle)
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    if (hasEpisodes) HintPill("↑ Episodios")
-                    HintPill("↓ Audio y subtítulos")
+                Spacer(Modifier.height(18.dp))
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        HudCircle(size = 44, filled = false) {
+                            Icon(Icons.Rounded.Replay10, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                        }
+                        HudCircle(size = 58, filled = true) {
+                            Icon(
+                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                null,
+                                tint = Color(0xFF0E0E11),
+                                modifier = Modifier.size(31.dp),
+                            )
+                        }
+                        HudCircle(size = 44, filled = false) {
+                            Icon(Icons.Rounded.Forward10, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    ) {
+                        if (hasEpisodes) HintPill(icon = Icons.Rounded.KeyboardArrowUp, text = "Episodios")
+                        HintPill(icon = Icons.Rounded.KeyboardArrowDown, text = "Audio y subtítulos")
+                    }
                 }
             }
         }
@@ -162,16 +182,19 @@ private fun HudCircle(size: Int, filled: Boolean, content: @Composable () -> Uni
 }
 
 @Composable
-private fun HintPill(text: String) {
-    Box(
-        contentAlignment = Alignment.Center,
+private fun HintPill(icon: ImageVector, text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x26FFFFFF))
-            .padding(horizontal = 14.dp),
+            .height(42.dp)
+            .clip(RoundedCornerShape(21.dp))
+            .background(Color(0x38FFFFFF))
+            .border(1.dp, Color(0x52FFFFFF), RoundedCornerShape(21.dp))
+            .padding(start = 12.dp, end = 16.dp),
     ) {
-        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        Text(text, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

@@ -592,8 +592,11 @@ fun VodPlayerScreen(
             // End screen: Back = Salir. Credits card: Back hides it and keeps watching.
             showEndScreen -> onBack()
             showNextCard -> nextCancelled = true
-            ui.isTv && now - lastBackAt > 2_500L && !hasError -> {
+            // Hiding the player HUD does NOT count toward the 2-press exit confirmation.
+            controlsVisible && !hasError -> {
                 controlsVisible = false
+            }
+            ui.isTv && now - lastBackAt > 2_500L && !hasError -> {
                 lastBackAt = now
             }
             else -> onBack()
@@ -866,7 +869,7 @@ fun VodPlayerScreen(
                     .padding(end = 24.dp, bottom = if (controlsVisible) 128.dp else 32.dp),
             ) {
                 OpenTvPrimaryButton(
-                    text = if (ui.isTv && !controlsVisible) "${prompt.label} (OK)" else prompt.label,
+                    text = prompt.label,
                     icon = Icons.Rounded.SkipNext,
                     onClick = { skipCurrentSegment(prompt) },
                 )
@@ -883,7 +886,7 @@ fun VodPlayerScreen(
                     .padding(end = 24.dp, bottom = if (controlsVisible) 128.dp else 32.dp),
             ) {
                 OpenTvPrimaryButton(
-                    text = if (ui.isTv && !controlsVisible) "Siguiente episodio (OK)" else "Siguiente episodio",
+                    text = "Siguiente episodio",
                     icon = Icons.Rounded.SkipNext,
                     onClick = { onPlayEpisode(nextForCard) },
                 )
@@ -898,6 +901,7 @@ fun VodPlayerScreen(
                 next = effectiveNext,
                 actions = EpisodeFlow.endActions(effectiveNext != null),
                 firstFocus = endFocus,
+                fallbackThumb = item.backdrop.ifBlank { item.poster },
                 onAction = { a ->
                     when (a) {
                         EpisodeFlow.EndAction.NEXT -> effectiveNext?.let(onPlayEpisode)
@@ -937,22 +941,14 @@ fun VodPlayerScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
           if (ui.isTv) {
-            Box(Modifier.fillMaxSize()) {
-                val infoParts = buildList {
-                    if (state.videoHeight > 0) add("${state.videoHeight}p")
-                    if (state.activeSourceLabel.isNotBlank()) add(state.activeSourceLabel)
-                    if (state.torrentPeers > 0) add("${state.torrentPeers} pares")
-                }
-                TvPlayerHud(
-                    title = titleHeader,
-                    subtitle = infoParts.joinToString(" · "),
-                    positionMs = positionMs,
-                    durationMs = state.durationMs,
-                    isPlaying = state.isPlaying,
-                    hasEpisodes = allEpisodes.isNotEmpty(),
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
+            TvPlayerHud(
+                title = titleHeader,
+                positionMs = positionMs,
+                durationMs = state.durationMs,
+                isPlaying = state.isPlaying,
+                hasEpisodes = allEpisodes.isNotEmpty(),
+                modifier = Modifier.fillMaxSize(),
+            )
           } else {
             Box(Modifier.fillMaxSize()) {
                 // Top gradient bar
@@ -981,14 +977,6 @@ fun VodPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val infoParts = buildList {
-                            if (state.videoHeight > 0) add("${state.videoHeight}p")
-                            if (state.activeSourceLabel.isNotBlank()) add(state.activeSourceLabel)
-                            if (state.torrentPeers > 0) add("${state.torrentPeers} pares")
-                        }
-                        if (infoParts.isNotEmpty()) {
-                            Text(text = infoParts.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
-                        }
                     }
                     if (!ui.isTv) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1150,9 +1138,10 @@ fun VodPlayerScreen(
                 Surface(
                     color = OpenTvColors.Ink900,
                     border = BorderStroke(1.dp, OpenTvColors.GlassBorderStrong),
-                    shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                    shape = if (ui.isTv) RoundedCornerShape(20.dp) else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
                     modifier = Modifier
-                        .fillMaxWidth(if (ui.isTv) 0.44f else 0.86f)
+                        .padding(end = if (ui.isTv) 32.dp else 0.dp, top = if (ui.isTv) 20.dp else 0.dp, bottom = if (ui.isTv) 20.dp else 0.dp)
+                        .fillMaxWidth(if (ui.isTv) 0.42f else 0.86f)
                         .fillMaxHeight()
                         .pointerInput(Unit) { detectTapGestures { } },
                 ) {
@@ -1203,13 +1192,6 @@ fun VodPlayerScreen(
                                             style = MaterialTheme.typography.titleMedium,
                                             color = if (isCur) ui.accent.color else Color.White,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            ep.displayOverview,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontStyle = if (ep.hasOverview) FontStyle.Normal else FontStyle.Italic,
-                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }

@@ -59,7 +59,10 @@ object NewEpisodes {
         return cal.timeInMillis
     }
 
-    /** Pure check: newest episode aired in the last [recentDays] days not yet finished by the viewer. */
+    /**
+     * Pure check: newest episode aired in the last [recentDays] days strictly after the viewer's
+     * furthest started/watched episode for this show (or unseen if only in My List).
+     */
     fun pickNewEpisode(
         item: MediaItem,
         episodes: List<Episode>,
@@ -71,18 +74,25 @@ object NewEpisodes {
         if (episodes.isEmpty()) return null
         val minMs = todayMs - recentDays * 86_400_000L
 
-        val finishedKeys = watchProgress
-            .asSequence()
-            .filter { it.itemId == item.id && it.season > 0 && it.isFinished }
-            .map { "${it.season}:${it.episode}" }
-            .toHashSet()
+        val progressForShow = watchProgress.filter { it.itemId == item.id && it.season > 0 && it.episode > 0 }
+        val startedKeys = progressForShow.mapTo(HashSet()) { "${it.season}:${it.episode}" }
+        var maxS = 0
+        var maxE = 0
+        for (w in progressForShow) {
+            if (w.season > maxS || (w.season == maxS && w.episode > maxE)) {
+                maxS = w.season
+                maxE = w.episode
+            }
+        }
 
         var best: Pair<Episode, Long>? = null
         for (ep in episodes) {
             if (ep.season <= 0 || ep.number <= 0 || ep.released.isBlank()) continue
             val airMs = parseIsoDayMs(ep.released) ?: continue
             if (airMs > todayMs || airMs < minMs) continue
-            if ("${ep.season}:${ep.number}" in finishedKeys) continue
+            if ("${ep.season}:${ep.number}" in startedKeys) continue
+            // Never flag the last watched/started episode or any earlier episode as "Nuevo".
+            if (maxS > 0 && (ep.season < maxS || (ep.season == maxS && ep.number <= maxE))) continue
             val cur = best
             if (
                 cur == null ||
@@ -134,7 +144,13 @@ object NewEpisodes {
         if (shows.isEmpty()) return emptyList()
 
         val todayIso = localIsoDate()
-        val key = "$todayIso|${shows.joinToString(",") { it.id }}|${watchProgress.size}"
+        val progressSig = watchProgress
+            .asSequence()
+            .filter { it.season > 0 && it.episode > 0 }
+            .map { "${it.itemId}:${it.season}:${it.episode}" }
+            .sorted()
+            .joinToString(";")
+        val key = "$todayIso|${shows.joinToString(",") { it.id }}|$progressSig"
         if (key == cachedKey && System.currentTimeMillis() - cachedAt < CACHE_TTL_MS) {
             return cachedAlerts
         }

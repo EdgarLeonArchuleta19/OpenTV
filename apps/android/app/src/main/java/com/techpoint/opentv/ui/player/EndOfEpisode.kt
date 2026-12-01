@@ -110,6 +110,7 @@ fun EndOfEpisodeOverlay(
     actions: List<EpisodeFlow.EndAction>,
     firstFocus: FocusRequester,
     onAction: (EpisodeFlow.EndAction) -> Unit,
+    fallbackThumb: String = "",
 ) {
     val ui = LocalOpenTvUi.current
     Box(
@@ -127,6 +128,7 @@ fun EndOfEpisodeOverlay(
             if (next != null && ui.isTv) {
                 EpisodeThumb(
                     url = next.thumbnail,
+                    fallbackUrl = fallbackThumb,
                     label = "T${next.season} · E${next.number}",
                     targetWidthPx = 480,
                     modifier = Modifier

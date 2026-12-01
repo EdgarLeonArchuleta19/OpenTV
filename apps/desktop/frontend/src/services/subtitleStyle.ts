@@ -12,13 +12,13 @@ export const SUBTITLE_PRESETS: Array<{ id: SubtitlePreset; label: string; hint: 
 
 /** Sizes offered in Settings and in the player (px at a 1080p-tall reference). */
 export const SUBTITLE_SIZES: Array<{ px: number; label: string }> = [
-  { px: 18, label: 'Pequeño' },
-  { px: 22, label: 'Normal' },
-  { px: 28, label: 'Grande' },
+  { px: 22, label: 'Pequeño' },
+  { px: 28, label: 'Normal' },
+  { px: 36, label: 'Grande' },
 ];
 
 export function subtitleSizeIndex(px: number): number {
-  return px <= 19 ? 0 : px >= 26 ? 2 : 1;
+  return px <= 24 ? 0 : px >= 32 ? 2 : 1;
 }
 
 export function subtitlePresetOf(prefs: Pick<SubtitleStylePrefs, 'preset'>): SubtitlePreset {
@@ -37,7 +37,7 @@ const CINEMA_SHADOW =
  * cinema subtitle instead of a fixed small caption. `preview` uses fixed pixels for samples.
  */
 export function subtitleTextStyle(prefs: SubtitleStylePrefs, preview = false): CSSProperties {
-  const px = prefs.sizePx || 22;
+  const px = prefs.sizePx || 28;
   const base: CSSProperties = {
     fontFamily: FONT_STACK,
     fontSize: preview ? `${Math.round(px * 0.85)}px` : `clamp(${px}px, ${(px * 0.142).toFixed(2)}vh, ${px * 2.4}px)`,

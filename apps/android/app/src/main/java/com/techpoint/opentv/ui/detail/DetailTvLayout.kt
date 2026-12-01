@@ -410,12 +410,14 @@ internal fun DetailTvContent(
                         TvCenteredRowScope { LazyRow(
                             state = epListState,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(horizontal = TvSidePad),
-                            modifier = Modifier.onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                    swapToRelated()
-                                } else false
-                            },
+                            contentPadding = PaddingValues(start = TvSidePad, end = TvSidePad + 48.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                        swapToRelated()
+                                    } else false
+                                },
                         ) {
                             itemsIndexed(seasonEpisodes, key = { _, ep -> ep.id }) { index, ep ->
                                 val epProgress = watchProgress.firstOrNull {
@@ -425,6 +427,7 @@ internal fun DetailTvContent(
                                     episode = ep,
                                     progress = epProgress?.progress ?: 0f,
                                     badge = resumeBadge(resumeTarget, ep),
+                                    fallbackThumb = item.backdrop.ifBlank { item.poster },
                                     onPlay = { onPlayEpisode(ep) },
                                     onPickSource = { onPickEpisodeSource(ep) },
                                     modifier = Modifier
@@ -684,11 +687,7 @@ private fun TvGlassButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = if (label == null) CircleShape else RoundedCornerShape(12.dp)
-    val fg = when {
-        focused -> ui.accent.onAccent
-        active || label != null -> OpenTvColors.Content
-        else -> OpenTvColors.fg(0.851f)
-    }
+    val fg = if (focused) ui.accent.onAccent else OpenTvColors.Content
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -702,21 +701,10 @@ private fun TvGlassButton(
                 scaleY = sc
             }
             .clip(shape)
-            .background(
-                when {
-                    focused -> ui.accent.color
-                    active -> OpenTvColors.fg(0.149f)
-                    else -> OpenTvColors.fg(0.059f)
-                },
-            )
-            .border(
-                1.dp,
-                when {
-                    focused -> ui.accent.color
-                    active -> OpenTvColors.fg(0.302f)
-                    else -> OpenTvColors.fg(0.09f)
-                },
-                shape,
+            .background(if (focused) ui.accent.color else OpenTvColors.fg(0.18f))
+            .then(
+                if (active && !focused) Modifier.border(1.dp, OpenTvColors.fg(0.42f), shape)
+                else Modifier,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .then(if (label != null) Modifier.padding(horizontal = 16.dp) else Modifier),
@@ -780,6 +768,7 @@ private fun TvEpisodeCard(
     episode: Episode,
     progress: Float,
     badge: String = "",
+    fallbackThumb: String = "",
     onPlay: () -> Unit,
     onPickSource: () -> Unit,
     modifier: Modifier = Modifier,
@@ -810,6 +799,7 @@ private fun TvEpisodeCard(
         ) {
             EpisodeThumb(
                 url = episode.thumbnail,
+                fallbackUrl = fallbackThumb,
                 label = "T${episode.season} · E${episode.number}",
                 targetWidthPx = 400,
                 modifier = Modifier.fillMaxSize(),
@@ -839,18 +829,9 @@ private fun TvEpisodeCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = "${episode.number}. ${episode.displayTitle}",
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.851f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = episode.displayOverview,
-            fontSize = 9.sp,
-            lineHeight = 12.sp,
-            fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
-            color = OpenTvColors.TextMuted,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -900,19 +881,10 @@ private fun TvLiteEpisodeCard(
             )
             Text(
                 text = episode.displayTitle,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.902f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = episode.displayOverview,
-                fontSize = 9.5.sp,
-                lineHeight = 12.5.sp,
-                fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
-                color = OpenTvColors.TextMuted,
-                maxLines = 4,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

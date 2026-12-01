@@ -1,5 +1,13 @@
 # Cambios
 
+## 2.1.1 — Pulido de reproductor TV/Android, subtítulos PC y pantalla de actualización (2026-11-30)
+
+- **Android / Android TV:** reproductor limpio sin info técnica de torrent, pares ni calidad al cargar o pausar; título arriba como en PC; flechas de Episodios y Audio/subtítulos más grandes y visibles; botón Atrás oculta el menú sin contar para los 2 toques de salida; «Siguiente episodio» sin «(OK)»; prioridad 1080p en TV con respaldo 720p.
+- **Episodios y vista previa:** respaldo automático con el fondo de la serie cuando un episodio no trae foto o falla al cargar (PC, Android y TV); lista de episodios en Android TV sin descripciones ni recorte a la derecha; botones de vista previa en Android unificados con el color de Reproducir.
+- **Seguir viendo:** corregido el bug que marcaba el último capítulo visto o en progreso como «Nuevo» (PC y Android).
+- **PC:** subtítulos más grandes (Normal ahora es el antiguo Grande, y Grande sube un nivel más) y textos/iconos ligeramente más grandes para mejor lectura.
+- **Pantalla de actualización:** rediseño minimalista y limpio en PC y Android/TV, corrigiendo el recorte superior en pantalla completa en PC.
+
 ## 2.1.0 — Catálogo dinámico, mejoras del reproductor y filtros de búsqueda (2026-11-30)
 
 ### Catálogo y Seguir viendo (PC, Android y TV)

@@ -53,9 +53,9 @@ describe('light palette contrast', () => {
 });
 
 describe('zoomFor', () => {
-  it('scales the whole WebView by 12 % for large text', () => {
-    expect(zoomFor(false)).toBe(1);
-    expect(zoomFor(true)).toBeCloseTo(1.12);
+  it('uses comfortable base zoom for normal and larger zoom for large text', () => {
+    expect(zoomFor(false)).toBeCloseTo(1.08);
+    expect(zoomFor(true)).toBeCloseTo(1.18);
   });
 });
 

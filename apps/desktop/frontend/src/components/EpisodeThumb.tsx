@@ -2,24 +2,36 @@ import React, { useState } from 'react';
 import { OpenTvLogo } from './CommonComponents';
 
 /**
- * Episode still with a generic OpenTV artwork when the episode has no image or it fails to
- * load (dead TMDB/Cinemeta URL, offline). Fills its parent (`absolute inset-0`).
+ * Episode still that falls back to the series backdrop (`fallbackSrc`) when the episode
+ * has no image or its URL fails to load, and only shows generic OpenTV artwork when both
+ * are unavailable. Fills its parent (`absolute inset-0`).
  */
 export const EpisodeThumb: React.FC<{
   src: string;
+  /** Series backdrop (or poster) used when the episode has no still or it fails to load. */
+  fallbackSrc?: string;
   /** Small caption on the generic artwork, e.g. "T1 · E3". */
   label?: string;
   imgClassName?: string;
-}> = ({ src, label, imgClassName = '' }) => {
+}> = ({ src, fallbackSrc = '', label, imgClassName = '' }) => {
   const [failedSrc, setFailedSrc] = useState<string>('');
-  if (src && failedSrc !== src) {
+  const [failedFallback, setFailedFallback] = useState<string>('');
+
+  const primaryOk = Boolean(src) && failedSrc !== src;
+  const fallbackOk = Boolean(fallbackSrc) && fallbackSrc !== src && failedFallback !== fallbackSrc;
+  const activeSrc = primaryOk ? src : fallbackOk ? fallbackSrc : '';
+
+  if (activeSrc) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt=""
         loading="lazy"
         draggable={false}
-        onError={() => setFailedSrc(src)}
+        onError={() => {
+          if (activeSrc === src) setFailedSrc(src);
+          else setFailedFallback(fallbackSrc);
+        }}
         className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${imgClassName}`}
       />
     );

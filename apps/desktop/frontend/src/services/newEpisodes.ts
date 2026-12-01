@@ -1,5 +1,4 @@
 import type { Episode, MediaItem, WatchProgress } from '../types/models';
-import { isFinished } from './continueWatching';
 import { imdbIdOf } from './localize';
 import { mapTmdbDetail, mapTmdbEpisodes, type TmdbDetailAnswer } from './tmdbDetail';
 import { desktopApi } from './tauri';
@@ -38,7 +37,8 @@ export function localIsoDate(now: Date = new Date()): string {
 
 /**
  * Pure check: returns the newest episode aired in the last `recentDays` days (up to `todayIso`)
- * that the viewer has not finished yet, or null if none qualifies.
+ * that is strictly after the viewer's furthest started/watched episode for this show (or unseen
+ * if the show is only in My List with no watch history), or null if none qualifies.
  */
 export function pickNewEpisode(
   item: MediaItem,
@@ -51,17 +51,25 @@ export function pickNewEpisode(
   if (!Number.isFinite(todayMs) || episodes.length === 0) return null;
   const minMs = todayMs - recentDays * 86_400_000;
 
-  const progressForShow = watchProgress.filter((w) => w.itemId === item.id);
-  const finishedKeys = new Set(
-    progressForShow.filter((w) => w.season > 0 && isFinished(w)).map((w) => `${w.season}:${w.episode}`),
-  );
+  const progressForShow = watchProgress.filter((w) => w.itemId === item.id && w.season > 0 && w.episode > 0);
+  const startedKeys = new Set(progressForShow.map((w) => `${w.season}:${w.episode}`));
+  let maxS = 0;
+  let maxE = 0;
+  for (const w of progressForShow) {
+    if (w.season > maxS || (w.season === maxS && w.episode > maxE)) {
+      maxS = w.season;
+      maxE = w.episode;
+    }
+  }
 
   let best: { ep: Episode; airMs: number } | null = null;
   for (const ep of episodes) {
     if (ep.season <= 0 || ep.number <= 0 || !ep.released) continue;
     const airMs = parseIsoDay(ep.released);
     if (!Number.isFinite(airMs) || airMs > todayMs || airMs < minMs) continue;
-    if (finishedKeys.has(`${ep.season}:${ep.number}`)) continue;
+    if (startedKeys.has(`${ep.season}:${ep.number}`)) continue;
+    // Never flag the last watched/started episode or any earlier episode as "Nuevo".
+    if (maxS > 0 && (ep.season < maxS || (ep.season === maxS && ep.number <= maxE))) continue;
     if (
       !best ||
       airMs > best.airMs ||
@@ -130,7 +138,12 @@ export async function loadNewEpisodes(
   if (shows.length === 0) return [];
 
   const todayIso = localIsoDate();
-  const key = `${todayIso}|${shows.map((s) => s.id).join(',')}|${watchProgress.length}`;
+  const progressSig = watchProgress
+    .filter((w) => w.season > 0 && w.episode > 0)
+    .map((w) => `${w.itemId}:${w.season}:${w.episode}`)
+    .sort()
+    .join(';');
+  const key = `${todayIso}|${shows.map((s) => s.id).join(',')}|${progressSig}`;
   if (key === cachedKey && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cachedAlerts;
   }
