@@ -74,12 +74,42 @@ function fetchJson(url: string, ttlMs: number, persist: boolean): Promise<Record
 
   const req = (async () => {
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 14_000);
-      const resp = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
-      clearTimeout(timer);
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as Record<string, unknown>;
+      let data: Record<string, unknown> | null = null;
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 14_000);
+        const resp = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+        clearTimeout(timer);
+        if (resp.ok) {
+          data = (await resp.json()) as Record<string, unknown>;
+        }
+      } catch {
+        data = null;
+      }
+
+      // Fallback through Rust `pluginFetch` (NetGuard, no browser CORS / Origin restrictions).
+      // Matches Android's OkHttp client so Stremio sources without CORS headers (e.g. DeepFlix)
+      // work identically on PC.
+      if (!data) {
+        try {
+          const res = await desktopApi.service<{ ok?: boolean; text?: string }>('pluginFetch', {
+            url,
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            timeoutMs: 14_000,
+          });
+          if (res?.ok && typeof res.text === 'string' && res.text.trim()) {
+            const parsed = JSON.parse(res.text) as unknown;
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              data = parsed as Record<string, unknown>;
+            }
+          }
+        } catch {
+          data = null;
+        }
+      }
+
+      if (!data) return null;
       if (persist && Array.isArray(data.metas) && data.metas.length > 0) persisted.set(url, data);
       if (ttlMs > 0) {
         cache.delete(url);

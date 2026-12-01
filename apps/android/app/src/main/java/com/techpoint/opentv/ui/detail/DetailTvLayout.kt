@@ -702,10 +702,6 @@ private fun TvGlassButton(
             }
             .clip(shape)
             .background(if (focused) ui.accent.color else OpenTvColors.fg(0.18f))
-            .then(
-                if (active && !focused) Modifier.border(1.dp, OpenTvColors.fg(0.42f), shape)
-                else Modifier,
-            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .then(if (label != null) Modifier.padding(horizontal = 16.dp) else Modifier),
     ) {

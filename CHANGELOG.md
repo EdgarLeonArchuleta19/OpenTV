@@ -1,5 +1,12 @@
 # Cambios
 
+## 2.1.2 — Fuentes Stremio en PC sin bloqueo CORS, Historial primero y pulido TV (2026-11-30)
+
+- **PC:** respaldo automático por el núcleo Rust (`pluginFetch`) cuando una fuente compatible con Stremio (como DeepFlix) falla por CORS en el WebView, igualando el comportamiento de Fire TV y Android.
+- **Mi lista (PC, Android y TV):** **Historial** ahora aparece primero y seleccionado por defecto antes de Mi lista y Favoritos.
+- **Seguir viendo (PC, Android y TV):** eliminada por completo la función de «Nuevos episodios» y la etiqueta «Nuevo».
+- **Android TV:** al marcar Favoritos o Mi lista en la vista previa solo cambia el icono a relleno, sin borde blanco.
+
 ## 2.1.1 — Pulido de reproductor TV/Android, subtítulos PC y pantalla de actualización (2026-11-30)
 
 - **Android / Android TV:** reproductor limpio sin info técnica de torrent, pares ni calidad al cargar o pausar; título arriba como en PC; flechas de Episodios y Audio/subtítulos más grandes y visibles; botón Atrás oculta el menú sin contar para los 2 toques de salida; «Siguiente episodio» sin «(OK)»; prioridad 1080p en TV con respaldo 720p.

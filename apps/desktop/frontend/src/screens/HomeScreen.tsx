@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { CatalogRow, HomeTabId, InstalledPlugin, MediaItem, WatchProgress } from '../types/models';
 import { loadCatalogSection } from '../services/stremio';
 import { continueWatchingRow } from '../services/continueWatching';
-import { loadNewEpisodes, type NewEpisodeAlert } from '../services/newEpisodes';
 import { ContinueCard, PosterCard, ScrollRow } from '../components/CommonComponents';
 import { HomeHero } from '../components/HomeHero';
 import { whenIdle } from '../services/progressive';
@@ -65,7 +64,6 @@ const HomeScreenView: React.FC<HomeScreenProps> = ({
   tab,
   plugins,
   continueWatching,
-  myList = [],
   myListIds,
   compact,
   liteMode,
@@ -74,7 +72,6 @@ const HomeScreenView: React.FC<HomeScreenProps> = ({
   onResumeEntry,
   onRemoveContinue,
   onOpenDetail,
-  onOpenEpisode,
   onToggleMyList,
 }) => {
   // Seeded from the last rows shown for this tab, so revisiting a tab paints instantly.
@@ -136,75 +133,16 @@ const HomeScreenView: React.FC<HomeScreenProps> = ({
     return list;
   }, [rows, tab]);
 
-  const [newAlerts, setNewAlerts] = useState<NewEpisodeAlert[]>([]);
-  useEffect(() => {
-    if (tab === 'kids' || tab === 'movies') {
-      setNewAlerts([]);
-      return;
-    }
-    let alive = true;
-    const cancel = whenIdle(() => {
-      void loadNewEpisodes(continueWatching, myList).then((list) => {
-        if (alive) setNewAlerts(list);
-      });
-    }, 1200);
-    return () => {
-      alive = false;
-      cancel();
-    };
-  }, [continueWatching, myList, tab]);
-
-  const filteredNewAlerts = useMemo(
-    () =>
-      newAlerts.filter((a) => {
-        if (tab === 'anime') return a.item.isAnime || a.item.type === 'anime';
-        if (tab === 'series') return !a.item.isAnime && a.item.type !== 'anime';
-        return tab === 'home';
-      }),
-    [newAlerts, tab],
-  );
-
   const filteredContinue = useMemo(
     () =>
       continueWatchingRow(continueWatching).filter((e) => {
-          if (tab === 'movies') return e.type === 'movie';
-          if (tab === 'series') return e.type === 'series';
-          if (tab === 'anime') return e.type === 'anime';
-          return tab === 'home';
-        }),
+        if (tab === 'movies') return e.type === 'movie';
+        if (tab === 'series') return e.type === 'series';
+        if (tab === 'anime') return e.type === 'anime';
+        return tab === 'home';
+      }),
     [continueWatching, tab],
   );
-
-  // Merge newly aired unseen episodes into the front of "Seguir viendo" (no extra row, no duplicates).
-  const continueItems = useMemo(() => {
-    const newById = new Map(filteredNewAlerts.map((a) => [a.item.id, a]));
-    const merged: Array<{ entry: WatchProgress; alert?: NewEpisodeAlert }> = [];
-    const seen = new Set<string>();
-    for (const a of filteredNewAlerts) {
-      seen.add(a.item.id);
-      merged.push({
-        alert: a,
-        entry: {
-          itemId: a.item.id,
-          type: a.item.type,
-          title: a.item.title,
-          poster: a.item.poster,
-          backdrop: a.still,
-          season: a.season,
-          episode: a.episode,
-          episodeTitle: a.episodeTitle,
-          positionMs: 0,
-          durationMs: 0,
-          updatedAt: Date.now(),
-        },
-      });
-    }
-    for (const entry of filteredContinue) {
-      if (seen.has(entry.itemId)) continue;
-      merged.push({ entry, alert: newById.get(entry.itemId) });
-    }
-    return merged;
-  }, [filteredContinue, filteredNewAlerts]);
 
   // Deduplicated catalog grid items for bottom of Movies / Series / Kids / Anime
   const allGridItems = useMemo(() => {
@@ -239,20 +177,15 @@ const HomeScreenView: React.FC<HomeScreenProps> = ({
         </div>
       ) : (
         <div className={`space-y-8 ${hasHero ? 'pt-1' : 'pt-24'}`}>
-          {/* Seguir viendo (includes newly aired episodes at the front with a "Nuevo" badge) */}
-          {continueItems.length > 0 && (
+          {/* Seguir viendo */}
+          {filteredContinue.length > 0 && (
             <ScrollRow title="Seguir viendo">
-              {continueItems.map(({ entry, alert }) => (
+              {filteredContinue.map((entry) => (
                 <ContinueCard
-                  key={`${alert ? 'new_' : ''}${entry.itemId}_${entry.season}_${entry.episode}`}
+                  key={`${entry.itemId}_${entry.season}_${entry.episode}`}
                   entry={entry}
-                  badge={alert ? 'Nuevo' : undefined}
                   compact={compact}
-                  onResume={(e) =>
-                    alert && onOpenEpisode
-                      ? onOpenEpisode(alert.item, alert.season, alert.episode)
-                      : onResumeEntry(e)
-                  }
+                  onResume={onResumeEntry}
                   onRemove={onRemoveContinue}
                 />
               ))}
@@ -292,7 +225,7 @@ const HomeScreenView: React.FC<HomeScreenProps> = ({
           )}
         </div>
       ),
-    [allGridItems, compact, continueItems, hasHero, loading, onOpenDetail, onOpenEpisode, onRemoveContinue, onResumeEntry, rows, tab],
+    [allGridItems, compact, filteredContinue, hasHero, loading, onOpenDetail, onRemoveContinue, onResumeEntry, rows, tab],
   );
 
   return (

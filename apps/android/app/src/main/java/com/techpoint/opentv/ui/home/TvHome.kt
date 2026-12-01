@@ -91,8 +91,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import com.techpoint.opentv.core.addons.StremioClient
 import com.techpoint.opentv.core.data.CatalogRepository
-import com.techpoint.opentv.core.data.NewEpisodeAlert
-import com.techpoint.opentv.core.data.NewEpisodes
 import com.techpoint.opentv.ui.components.FocusMemory
 import com.techpoint.opentv.ui.components.LocalFocusMemory
 import com.techpoint.opentv.ui.components.rememberFocus
@@ -210,26 +208,6 @@ fun TvHomeCatalog(
         }
     }
 
-    var newAlerts by remember { mutableStateOf<List<NewEpisodeAlert>>(emptyList()) }
-    LaunchedEffect(tab, continueWatching, myList) {
-        if (tab == HomeTab.KIDS || tab == HomeTab.MOVIES) {
-            newAlerts = emptyList()
-            return@LaunchedEffect
-        }
-        delay(1_200L)
-        newAlerts = NewEpisodes.load(continueWatching, myList)
-    }
-    val filteredNewAlerts = remember(newAlerts, tab) {
-        newAlerts.filter { a ->
-            when (tab) {
-                HomeTab.ANIME -> a.item.isAnime || a.item.type == "anime"
-                HomeTab.SERIES -> !a.item.isAnime && a.item.type != "anime"
-                HomeTab.HOME -> true
-                else -> false
-            }
-        }
-    }
-
     val filteredContinue = remember(continueWatching, tab) {
         continueWatching.continueWatchingRow().filter { entry ->
             when (tab) {
@@ -240,33 +218,6 @@ fun TvHomeCatalog(
                 else -> false
             }
         }
-    }
-
-    val continueItems = remember(filteredContinue, filteredNewAlerts) {
-        val seen = HashSet<String>()
-        val out = ArrayList<Pair<WatchProgress, NewEpisodeAlert?>>()
-        for (a in filteredNewAlerts) {
-            seen.add(a.item.id)
-            out.add(
-                WatchProgress(
-                    itemId = a.item.id,
-                    type = a.item.type,
-                    title = a.item.title,
-                    poster = a.item.poster,
-                    backdrop = a.still,
-                    season = a.season,
-                    episode = a.episode,
-                    episodeTitle = "Nuevo · ${a.episodeTitle}",
-                    positionMs = 0L,
-                    durationMs = 0L,
-                ) to a,
-            )
-        }
-        for (entry in filteredContinue) {
-            if (entry.itemId in seen) continue
-            out.add(entry to null)
-        }
-        out
     }
 
     if (loading && rows.isEmpty()) {
@@ -343,7 +294,7 @@ fun TvHomeCatalog(
                 item(key = "top_spacer") { Spacer(Modifier.height(24.dp)) }
             }
 
-            if (continueItems.isNotEmpty()) {
+            if (filteredContinue.isNotEmpty()) {
                 val rowIdx = idx++
                 item(key = "continue_${tab.id}", contentType = "continue_row") {
                     TvRow(
@@ -352,12 +303,11 @@ fun TvHomeCatalog(
                         rowSpec = rowSpec,
                         rowHeight = 104.5.dp,
                     ) {
-                        items(continueItems, key = { (e, a) -> "${if (a != null) "ne_" else "cw_"}${e.itemId}_${e.season}_${e.episode}" }) { (entry, alert) ->
-                            val k = "${if (alert != null) "ne_" else "cw_"}${entry.itemId}_${entry.season}_${entry.episode}"
+                        items(filteredContinue, key = { "cw_${it.itemId}_${it.season}_${it.episode}" }) { entry ->
+                            val k = "cw_${entry.itemId}_${entry.season}_${entry.episode}"
                             TvContinueCard(
                                 entry = entry,
-                                badge = if (alert != null) "Nuevo" else null,
-                                onClick = { if (alert != null) onOpenDetail(alert.item) else onResumeEntry(entry) },
+                                onClick = { onResumeEntry(entry) },
                                 onFocused = { focusMemory.key = k },
                                 restoreFocus = k == restoreKey,
                             )

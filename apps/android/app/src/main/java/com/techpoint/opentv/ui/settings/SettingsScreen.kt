@@ -196,8 +196,8 @@ fun SettingsScreen(
     val ui = LocalOpenTvUi.current
     val scope = rememberCoroutineScope()
     val pluginsInline = stremio != null
-    // PC `listTab`: Mi lista | Favoritos | Historial (Mi cuenta's shortcuts pick one).
-    var listTab by remember { mutableStateOf("mylist") }
+    // PC `listTab`: Historial | Mi lista | Favoritos (Historial first by default).
+    var listTab by remember { mutableStateOf("history") }
 
     val sections = remember(ui.isTv) {
         buildList {
@@ -692,9 +692,9 @@ private fun SettingsDetailPanel(
                         Box(Modifier.focusRequester(tabsFocus)) {
                             SetSubTabs(
                                 tabs = buildList {
+                                    add("history" to "Historial (${bucket.watchProgress.size})")
                                     add("mylist" to "Mi lista (${bucket.myList.size})")
                                     add("favs" to "Favoritos (${bucket.favorites.size})")
-                                    add("history" to "Historial (${bucket.watchProgress.size})")
                                 },
                                 selected = shownTab,
                                 onSelect = onListTab,

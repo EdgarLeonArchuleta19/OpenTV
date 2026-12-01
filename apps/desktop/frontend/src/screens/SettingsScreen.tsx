@@ -171,7 +171,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 }) => {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [hubTab, setHubTab] = useState<'look' | 'play'>('look');
-  const [listTab, setListTab] = useState<'mylist' | 'favs' | 'history'>('mylist');
+  const [listTab, setListTab] = useState<'history' | 'mylist' | 'favs'>('history');
   const [downloadsTab, setDownloadsTab] = useState<'downloads' | 'local'>('downloads');
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [localVideos, setLocalVideos] = useState<
@@ -731,9 +731,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <div className="inline-flex gap-1 rounded-[14px] bg-fg/[0.06] p-1">
                   {(
                     [
+                      ['history', `Historial (${watchProgress.length})`],
                       ['mylist', `Mi lista (${myList.length})`],
                       ['favs', `Favoritos (${favorites.length})`],
-                      ['history', `Historial (${watchProgress.length})`],
                     ] as const
                   ).map(([id, lbl]) => (
                     <button
