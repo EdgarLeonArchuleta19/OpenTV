@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -235,7 +236,11 @@ class StremioClient(
         if (plan is AddonInputPlan.Kino) {
             val kinoBase = plan.base
             val manifestUrl = "$kinoBase/kino-plugin.json"
-            val obj = fetchViaRustText(manifestUrl)
+            val obj = fetchViaRustText(manifestUrl, timeoutMs = 15_000)
+                ?: run {
+                    delay(600)
+                    fetchViaRustText(manifestUrl, timeoutMs = 18_000)
+                }
                 ?: return Result.failure(
                     IllegalStateException(
                         "No se pudo descargar kino-plugin.json" + (lastRustFetchError?.let { " ($it)" } ?: ""),
@@ -273,13 +278,13 @@ class StremioClient(
             )
         }
 
-        // 2. Standard Stremio-compatible manifest.json.
+        // 2. Standard Stremio-compatible manifest.json (with Rustls + cold-start retry for hosts like Alwaysdata).
         val url = when (plan) {
             is AddonInputPlan.Manifest -> plan.url
             is AddonInputPlan.Site -> plan.url
             else -> return Result.failure(IllegalArgumentException("Ingresa un enlace o repositorio válido"))
         }
-        val manifest = getJson(url, ttlMs = 0L)
+        val manifest = fetchManifestWithRetry(url, isExplicitManifest = plan is AddonInputPlan.Manifest)
         if (manifest == null) {
             if (plan is AddonInputPlan.Site) {
                 val liveWeb = liveWebPluginFromUrl(withScheme(rawInput.trim()))
@@ -1067,21 +1072,34 @@ class StremioClient(
         return AddonInputPlan.None
     }
 
-    private suspend fun fetchViaRustText(url: String): JsonObject? {
+    /**
+     * Fetches a Stremio `manifest.json` with automatic fallback through Rust (`rustls` + HTTP/2)
+     * and a cold-start retry for sleeping hosts (e.g. Alwaysdata / Beamup / Workers).
+     */
+    private suspend fun fetchManifestWithRetry(url: String, isExplicitManifest: Boolean): JsonObject? {
+        getJson(url, ttlMs = 0L)?.let { return it }
+        fetchViaRustText(url, timeoutMs = if (isExplicitManifest) 20_000 else 10_000)?.let { return it }
+        if (!isExplicitManifest) return null
+        delay(900)
+        return fetchViaRustText(url, timeoutMs = 20_000)
+    }
+
+    private suspend fun fetchViaRustText(url: String, timeoutMs: Int = 12_000): JsonObject? {
         val resp = RustServiceBridge.callRpc(
             "pluginFetch",
             buildJsonObject {
                 put("url", url)
                 put("method", "GET")
-                put("timeoutMs", 12000)
+                put("timeoutMs", timeoutMs)
             },
         )
         val text = (resp["text"] as? JsonPrimitive)?.contentOrNull
         val status = (resp["status"] as? JsonPrimitive)?.contentOrNull
-        if (text.isNullOrBlank()) {
+        val statusCode = status?.toIntOrNull() ?: 0
+        if (text.isNullOrBlank() || (statusCode != 0 && statusCode !in 200..299)) {
             lastRustFetchError = (resp["error"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: "HTTP ${status ?: "?"}"
-            android.util.Log.w("OpenTV", "pluginFetch $url failed: $lastRustFetchError ($resp)")
+            runCatching { android.util.Log.w("OpenTV", "pluginFetch $url failed: $lastRustFetchError ($resp)") }
             return null
         }
         lastRustFetchError = null

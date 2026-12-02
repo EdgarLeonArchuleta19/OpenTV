@@ -1,8 +1,10 @@
 package com.techpoint.opentv.ui.plugins
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerOff
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -46,12 +49,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +78,7 @@ import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.M3uPlaylist
 import com.techpoint.opentv.core.model.SourcePrefs
 import com.techpoint.opentv.ui.components.OpenTvRoundIconButton
+import com.techpoint.opentv.ui.settings.RequestFocusOnStart
 import com.techpoint.opentv.ui.settings.SetButton
 import com.techpoint.opentv.ui.settings.SetColors
 import com.techpoint.opentv.ui.settings.SetPanelTitle
@@ -230,7 +240,27 @@ fun PluginsPanel(
     var pendingConfirmUrl by remember { mutableStateOf<String?>(null) }
     var configPluginUrl by remember { mutableStateOf<String?>(null) }
     var configM3uUrl by remember { mutableStateOf<String?>(null) }
-    var busyUrl by remember { mutableStateOf("") }
+    var busyUrls by remember { mutableStateOf(emptySet<String>()) }
+    var selectedCardKey by remember { mutableStateOf<String?>(null) }
+    var returnFocusCardKey by remember { mutableStateOf<String?>(null) }
+    var pendingRemoveTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    LaunchedEffect(tab) {
+        if (tab != "mine") selectedCardKey = null
+    }
+
+    BackHandler(
+        enabled = tab == "mine" &&
+            selectedCardKey != null &&
+            configPluginUrl == null &&
+            configM3uUrl == null &&
+            pendingRemoveTarget == null &&
+            !installDialogOpen &&
+            pendingConfirmUrl == null,
+    ) {
+        returnFocusCardKey = selectedCardKey
+        selectedCardKey = null
+    }
 
     fun isPrivateHost(url: String): Boolean = runCatching {
         val host = java.net.URI(url).host?.lowercase().orEmpty()
@@ -248,8 +278,8 @@ fun PluginsPanel(
 
     fun installFromUrl(raw: String, customName: String = "") {
         val input = raw.trim()
-        if (input.isBlank()) return
-        busyUrl = input
+        if (input.isBlank() || input in busyUrls) return
+        busyUrls = busyUrls + input
         onShowToast("Agregando ${customName.ifBlank { "fuente" }}…")
         scope.launch {
             try {
@@ -314,7 +344,12 @@ fun PluginsPanel(
                         }
                     }
                 }.onFailure { err ->
-                    val canTryM3u = clean.startsWith("http://") || clean.startsWith("https://") || Regex("^[a-z0-9.-]+\\.[a-z]{2,}([/:].*)?$", RegexOption.IGNORE_CASE).matches(clean)
+                    val isExplicitManifest = Regex("/(?:manifest|kino-plugin)\\.json(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+                    val canTryM3u = !isExplicitManifest && (
+                        clean.startsWith("http://") ||
+                            clean.startsWith("https://") ||
+                            Regex("^[a-z0-9.-]+\\.[a-z]{2,}([/:].*)?$", RegexOption.IGNORE_CASE).matches(clean)
+                        )
                     if (canTryM3u) {
                         val m3uUrl = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "https://$clean"
                         val m3uRes = runCatching {
@@ -335,7 +370,7 @@ fun PluginsPanel(
             } catch (err: Exception) {
                 onShowToast(err.message ?: "No se pudo agregar la fuente")
             } finally {
-                busyUrl = ""
+                busyUrls = busyUrls - input
             }
         }
     }
@@ -435,7 +470,7 @@ fun PluginsPanel(
         }
 
     fun addCommunity(item: CommunityPlugin) {
-        if (isInstalled(item) || busyUrl == item.url) return
+        if (isInstalled(item) || item.url in busyUrls) return
         if (item.kind == "m3u") {
             onAddM3u(M3uPlaylist(item.id, item.name, item.url, item.description))
             onShowToast("Se agregó ${item.name}")
@@ -447,7 +482,7 @@ fun PluginsPanel(
     @Composable
     fun CommunityCard(item: CommunityPlugin) {
         val installed = isInstalled(item)
-        val installing = busyUrl == item.url
+        val installing = item.url in busyUrls
         val catLabel = PluginCatalogs.PluginCategories.firstOrNull { it.first == item.category }?.second.orEmpty()
         PlCard(
             name = item.name,
@@ -527,17 +562,64 @@ fun PluginsPanel(
                 fullItem("e_user_vod") { EmptyText("Sin fuentes de películas y series.") }
             }
             items(userVod, key = { "u_" + it.url }) { p ->
-                InstalledCard(p, onClick = { configPluginUrl = p.url })
+                val cardKey = "u_" + p.url
+                InstalledCard(
+                    plugin = p,
+                    selected = selectedCardKey == cardKey,
+                    returnFocus = returnFocusCardKey == cardKey,
+                    onSelect = { selectedCardKey = cardKey },
+                    onDeselect = { if (selectedCardKey == cardKey) selectedCardKey = null },
+                    onConsumedReturnFocus = { if (returnFocusCardKey == cardKey) returnFocusCardKey = null },
+                    onTogglePower = onSetPluginDisabled?.let { setter ->
+                        {
+                            val nextDisabled = !p.disabled
+                            setter(p.url, nextDisabled)
+                            onShowToast(p.name + if (nextDisabled) " sin usar" else " en uso")
+                        }
+                    },
+                    onConfigure = { configPluginUrl = p.url },
+                    onDelete = {
+                        pendingRemoveTarget = p.name to {
+                            onRemovePlugin(p.url)
+                            onShowToast("Se eliminó ${p.name}")
+                            if (selectedCardKey == cardKey) selectedCardKey = null
+                        }
+                    },
+                )
             }
             fullItem("h_user_live") { SubHead("TV en vivo") }
             if (userLive.isEmpty() && lists.isEmpty()) {
                 fullItem("e_user_live") { EmptyText("Sin listas ni fuentes de TV en vivo.") }
             }
             items(userLive, key = { "ul_" + it.url }) { p ->
-                InstalledCard(p, onClick = { configPluginUrl = p.url })
+                val cardKey = "ul_" + p.url
+                InstalledCard(
+                    plugin = p,
+                    selected = selectedCardKey == cardKey,
+                    returnFocus = returnFocusCardKey == cardKey,
+                    onSelect = { selectedCardKey = cardKey },
+                    onDeselect = { if (selectedCardKey == cardKey) selectedCardKey = null },
+                    onConsumedReturnFocus = { if (returnFocusCardKey == cardKey) returnFocusCardKey = null },
+                    onTogglePower = onSetPluginDisabled?.let { setter ->
+                        {
+                            val nextDisabled = !p.disabled
+                            setter(p.url, nextDisabled)
+                            onShowToast(p.name + if (nextDisabled) " sin usar" else " en uso")
+                        }
+                    },
+                    onConfigure = { configPluginUrl = p.url },
+                    onDelete = {
+                        pendingRemoveTarget = p.name to {
+                            onRemovePlugin(p.url)
+                            onShowToast("Se eliminó ${p.name}")
+                            if (selectedCardKey == cardKey) selectedCardKey = null
+                        }
+                    },
+                )
             }
             items(lists, key = { "m_" + it.url }) { m3u ->
-                PlCard(
+                val cardKey = "m_" + m3u.url
+                SelectableInstalledCard(
                     name = m3u.name,
                     meta = "TV en vivo · Lista M3U · " + if (m3u.enabled) "En uso" else "Sin usar",
                     description = m3u.description.ifBlank { "Lista M3U agregada por enlace." },
@@ -550,10 +632,28 @@ fun PluginsPanel(
                             dimmed = !m3u.enabled,
                         )
                     },
-                    builtin = false,
                     dimmed = !m3u.enabled,
-                    badges = listOf(Icons.Rounded.Settings),
-                    onClick = { configM3uUrl = m3u.url },
+                    enabledState = m3u.enabled,
+                    selected = selectedCardKey == cardKey,
+                    returnFocus = returnFocusCardKey == cardKey,
+                    onSelect = { selectedCardKey = cardKey },
+                    onDeselect = { if (selectedCardKey == cardKey) selectedCardKey = null },
+                    onConsumedReturnFocus = { if (returnFocusCardKey == cardKey) returnFocusCardKey = null },
+                    onTogglePower = onSetM3uEnabled?.let { setter ->
+                        {
+                            val next = !m3u.enabled
+                            setter(m3u.url, next)
+                            onShowToast(if (next) "“${m3u.name}” activada" else "“${m3u.name}” desactivada")
+                        }
+                    },
+                    onConfigure = { configM3uUrl = m3u.url },
+                    onDelete = {
+                        pendingRemoveTarget = m3u.name to {
+                            onRemoveM3u(m3u.url)
+                            onShowToast("Se eliminó ${m3u.name}")
+                            if (selectedCardKey == cardKey) selectedCardKey = null
+                        }
+                    },
                 )
             }
         } else {
@@ -676,6 +776,29 @@ fun PluginsPanel(
             )
         }
     }
+
+    pendingRemoveTarget?.let { (targetName, onConfirm) ->
+        val confirmFocus = remember { FocusRequester() }
+        RequestFocusOnStart(confirmFocus)
+        PlModal(
+            title = "¿Eliminar $targetName?",
+            subtitle = "Puedes volver a agregar esta fuente cuando quieras.",
+            onDismiss = { pendingRemoveTarget = null },
+            footer = {
+                SetButton(
+                    text = "Eliminar",
+                    primary = true,
+                    icon = Icons.Rounded.Delete,
+                    modifier = Modifier.focusRequester(confirmFocus),
+                    onClick = {
+                        pendingRemoveTarget = null
+                        onConfirm()
+                    },
+                )
+                SetButton("Cancelar", onClick = { pendingRemoveTarget = null })
+            },
+        ) {}
+    }
 }
 
 private fun LazyGridScope.fullItem(key: String, content: @Composable () -> Unit) {
@@ -748,8 +871,18 @@ private fun pluginMeta(p: InstalledPlugin): String {
 }
 
 @Composable
-private fun InstalledCard(plugin: InstalledPlugin, onClick: () -> Unit) {
-    PlCard(
+private fun InstalledCard(
+    plugin: InstalledPlugin,
+    selected: Boolean,
+    returnFocus: Boolean,
+    onSelect: () -> Unit,
+    onDeselect: () -> Unit,
+    onConsumedReturnFocus: () -> Unit,
+    onTogglePower: (() -> Unit)?,
+    onConfigure: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    SelectableInstalledCard(
         name = plugin.name,
         meta = pluginMeta(plugin),
         description = pluginDescription(plugin),
@@ -766,16 +899,277 @@ private fun InstalledCard(plugin: InstalledPlugin, onClick: () -> Unit) {
                 dimmed = plugin.disabled,
             )
         },
-        builtin = plugin.builtin,
         dimmed = plugin.disabled,
-        badges = if (plugin.builtin) {
-            listOf(Icons.Rounded.Lock)
-        } else {
-            listOf(Icons.Rounded.Settings)
-        },
-        power = if (plugin.builtin) null else !plugin.disabled,
-        onClick = onClick,
+        enabledState = !plugin.disabled,
+        selected = selected,
+        returnFocus = returnFocus,
+        onSelect = onSelect,
+        onDeselect = onDeselect,
+        onConsumedReturnFocus = onConsumedReturnFocus,
+        onTogglePower = if (plugin.builtin) null else onTogglePower,
+        onConfigure = onConfigure,
+        onDelete = onDelete,
     )
+}
+
+/**
+ * Installed source card with two-step selection:
+ * 1. Resting state (`selected == false`): the whole card is a single grid focus/tap target;
+ *    the 3 round buttons (Activar/Desactivar, Configurar, Eliminar) are shown disabled/dimmed.
+ * 2. Selected state (`selected == true`): pressing OK / tapping the card unlocks the 3 buttons
+ *    so the user chooses which action to run without being forced into Configurar.
+ */
+@Composable
+private fun SelectableInstalledCard(
+    name: String,
+    meta: String,
+    description: String,
+    icon: @Composable () -> Unit,
+    dimmed: Boolean,
+    enabledState: Boolean,
+    selected: Boolean,
+    returnFocus: Boolean,
+    onSelect: () -> Unit,
+    onDeselect: () -> Unit,
+    onConsumedReturnFocus: () -> Unit,
+    onTogglePower: (() -> Unit)?,
+    onConfigure: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val ui = LocalOpenTvUi.current
+    val cardFocus = remember { FocusRequester() }
+    val powerFocus = remember { FocusRequester() }
+    val configFocus = remember { FocusRequester() }
+    val deleteFocus = remember { FocusRequester() }
+
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardFocused by cardInteraction.collectIsFocusedAsState()
+
+    val powerInteraction = remember { MutableInteractionSource() }
+    val powerFocused by powerInteraction.collectIsFocusedAsState()
+    val configInteraction = remember { MutableInteractionSource() }
+    val configFocused by configInteraction.collectIsFocusedAsState()
+    val deleteInteraction = remember { MutableInteractionSource() }
+    val deleteFocused by deleteInteraction.collectIsFocusedAsState()
+
+    val anyBtnFocused = powerFocused || configFocused || deleteFocused
+    var enteredButtons by remember(selected) { mutableStateOf(false) }
+
+    LaunchedEffect(selected) {
+        if (selected && ui.isTv) {
+            repeat(2) { withFrameNanos { } }
+            val firstTarget = if (onTogglePower != null) powerFocus else configFocus
+            runCatching { firstTarget.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(selected, anyBtnFocused) {
+        if (!selected) return@LaunchedEffect
+        if (anyBtnFocused) {
+            enteredButtons = true
+        } else if (enteredButtons && ui.isTv) {
+            onDeselect()
+        }
+    }
+
+    LaunchedEffect(selected, returnFocus) {
+        if (!selected && returnFocus) {
+            repeat(2) { withFrameNanos { } }
+            runCatching { cardFocus.requestFocus() }
+            onConsumedReturnFocus()
+        }
+    }
+
+    val shape = RoundedCornerShape(10.dp)
+    val activeMeta = when {
+        !selected -> meta
+        powerFocused -> if (enabledState) "Desactivar fuente" else "Activar fuente"
+        configFocused -> "Configurar fuente"
+        deleteFocused -> "Eliminar fuente"
+        else -> meta
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                when {
+                    selected -> if (OpenTvColors.isLight) OpenTvColors.CardSurface else Color(0xFF1B1B22)
+                    cardFocused -> if (OpenTvColors.isLight) OpenTvColors.CardSurface else Color(0xFF18181D)
+                    else -> if (OpenTvColors.isLight) OpenTvColors.CardSurface else Color(0xFF141418)
+                },
+            )
+            .border(
+                width = if (selected || cardFocused) 1.5.dp else 0.5.dp,
+                color = when {
+                    selected -> OpenTvColors.fg(0.92f)
+                    cardFocused -> OpenTvColors.fg(0.749f)
+                    else -> OpenTvColors.fg(0.059f)
+                },
+                shape = shape,
+            )
+            .then(
+                if (!selected) {
+                    Modifier
+                        .focusRequester(cardFocus)
+                        .clickable(interactionSource = cardInteraction, indication = null, onClick = onSelect)
+                } else {
+                    Modifier.pointerInput(Unit) { detectTapGestures { onDeselect() } }
+                },
+            )
+            .padding(start = 11.dp, top = 11.dp, end = 11.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+            icon()
+            Spacer(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.alpha(if (selected) 1f else 0.45f),
+            ) {
+                if (onTogglePower != null) {
+                    val activeGreen = Color(0xFF7EE2A8)
+                    val bg = when {
+                        selected && powerFocused -> if (enabledState) activeGreen else Color.White
+                        enabledState -> activeGreen.copy(alpha = 0.18f)
+                        else -> OpenTvColors.fg(0.06f)
+                    }
+                    val fg = when {
+                        selected && powerFocused -> Color(0xFF0E0E11)
+                        enabledState -> if (OpenTvColors.isLight) Color(0xFF15803D) else activeGreen
+                        else -> SetColors.Text55
+                    }
+                    CardActionCircle(
+                        icon = if (enabledState) Icons.Rounded.PowerSettingsNew else Icons.Rounded.PowerOff,
+                        contentDescription = if (enabledState) "Desactivar" else "Activar",
+                        bg = bg,
+                        fg = fg,
+                        borderColor = if (enabledState && !(selected && powerFocused)) activeGreen.copy(alpha = 0.45f) else OpenTvColors.fg(0.12f),
+                        focused = selected && powerFocused,
+                        enabled = selected,
+                        focusRequester = powerFocus,
+                        interactionSource = powerInteraction,
+                        leftFocus = powerFocus,
+                        rightFocus = configFocus,
+                        onClick = onTogglePower,
+                    )
+                }
+                CardActionCircle(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Configurar",
+                    bg = if (selected && configFocused) Color.White else OpenTvColors.fg(0.08f),
+                    fg = if (selected && configFocused) Color(0xFF0E0E11) else SetColors.Text70,
+                    borderColor = OpenTvColors.fg(0.12f),
+                    focused = selected && configFocused,
+                    enabled = selected,
+                    focusRequester = configFocus,
+                    interactionSource = configInteraction,
+                    leftFocus = if (onTogglePower != null) powerFocus else configFocus,
+                    rightFocus = deleteFocus,
+                    onClick = onConfigure,
+                )
+                CardActionCircle(
+                    icon = Icons.Rounded.Delete,
+                    contentDescription = "Eliminar",
+                    bg = if (selected && deleteFocused) Color(0xFFE59A91) else OpenTvColors.fg(0.08f),
+                    fg = if (selected && deleteFocused) Color(0xFF1A1212) else SetColors.Text70,
+                    borderColor = OpenTvColors.fg(0.12f),
+                    focused = selected && deleteFocused,
+                    enabled = selected,
+                    focusRequester = deleteFocus,
+                    interactionSource = deleteInteraction,
+                    leftFocus = configFocus,
+                    rightFocus = deleteFocus,
+                    onClick = onDelete,
+                )
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Column(Modifier.alpha(if (dimmed && !selected) 0.55f else 1f)) {
+            Text(
+                text = name,
+                color = if (OpenTvColors.isLight) OpenTvColors.Content else Color(0xFFECEAE6),
+                fontSize = tsp(12f),
+                fontWeight = FontWeight(680),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = activeMeta,
+                color = if (selected && anyBtnFocused) SetColors.Text else SetColors.Text42,
+                fontSize = tsp(8f),
+                fontWeight = if (selected && anyBtnFocused) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = description,
+                color = SetColors.Text55,
+                fontSize = tsp(8.5f),
+                lineHeight = tsp(11.5f),
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardActionCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    bg: Color,
+    fg: Color,
+    borderColor: Color,
+    focused: Boolean,
+    enabled: Boolean,
+    focusRequester: FocusRequester,
+    interactionSource: MutableInteractionSource,
+    leftFocus: FocusRequester,
+    rightFocus: FocusRequester,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(26.dp)
+            .graphicsLayer {
+                if (focused) {
+                    scaleX = 1.12f
+                    scaleY = 1.12f
+                }
+            }
+            .clip(CircleShape)
+            .background(bg)
+            .border(
+                width = if (focused) 1.5.dp else 0.75.dp,
+                color = if (focused) Color.White else borderColor,
+                shape = CircleShape,
+            )
+            .then(
+                if (enabled) {
+                    Modifier
+                        .focusRequester(focusRequester)
+                        .focusProperties {
+                            left = leftFocus
+                            right = rightFocus
+                        }
+                        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = fg,
+            modifier = Modifier.size(13.dp),
+        )
+    }
 }
 
 /**

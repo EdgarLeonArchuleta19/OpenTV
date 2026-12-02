@@ -1,7 +1,6 @@
 package com.techpoint.opentv.ui.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -187,13 +186,12 @@ private fun HintPill(icon: ImageVector, text: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
-            .background(Color(0x38FFFFFF))
-            .border(1.dp, Color(0x52FFFFFF), RoundedCornerShape(21.dp))
-            .padding(start = 12.dp, end = 16.dp),
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0x1FFFFFFF))
+            .padding(start = 13.dp, end = 17.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
         Text(text, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

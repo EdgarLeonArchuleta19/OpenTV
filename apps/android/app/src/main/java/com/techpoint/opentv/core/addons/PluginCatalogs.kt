@@ -270,6 +270,7 @@ object PluginCatalogs {
             category = "directas",
             kind = "stremio",
             logo = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-animes-es/HEAD/icon.png",
+            tvEssential = true,
         ),
         CommunityPlugin(
             id = "area_documental",

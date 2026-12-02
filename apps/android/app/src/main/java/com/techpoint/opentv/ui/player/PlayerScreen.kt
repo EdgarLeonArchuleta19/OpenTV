@@ -89,6 +89,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -1069,13 +1070,13 @@ fun VodPlayerScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (allEpisodes.isNotEmpty()) {
-                                OpenTvGlassButton(
+                                PlayerActionPill(
                                     text = "Episodios",
                                     icon = Icons.AutoMirrored.Rounded.List,
                                     onClick = { touchControls(); showEpisodesSheet = true },
                                 )
                             }
-                            OpenTvGlassButton(
+                            PlayerActionPill(
                                 text = "Audio y subtítulos",
                                 icon = Icons.Rounded.Subtitles,
                                 onClick = {
@@ -1088,7 +1089,7 @@ fun VodPlayerScreen(
                                     .onFocusChanged { tracksButtonFocused = it.isFocused },
                             )
                             if (sessionRanked.isNotEmpty()) {
-                                OpenTvGlassButton(
+                                PlayerActionPill(
                                     text = "Fuentes",
                                     icon = Icons.Rounded.SwapHoriz,
                                     onClick = { touchControls(); showSourcesSheet = true },
@@ -1472,6 +1473,41 @@ private fun PlayerLoadingScreen(
 @Composable
 fun PlayerPreparingScreen(item: MediaItem) {
     PlayerLoadingScreen(item = item, episode = null, status = "Preparando el video…")
+}
+
+/** Pill action button matching the `-10s` / `+10s` round transport buttons in the dark player HUD. */
+@Composable
+private fun PlayerActionPill(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ui = LocalOpenTvUi.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(20.dp)
+    val bg = if (focused) ui.accent.color else Color(0x80141418)
+    val fg = if (focused) ui.accent.onAccent else Color.White
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(bg)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.4f),
+                shape = shape,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 15.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+        Text(text = text, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1)
+    }
 }
 
 /** Seek feedback bubble: direction, accumulated seconds and an id that restarts its timer. */
