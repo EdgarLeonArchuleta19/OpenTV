@@ -632,7 +632,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         <div
           data-ot-modal
           onClick={() => setCatModalOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -678,7 +678,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         <div
           data-ot-modal
           onClick={() => setAddOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -813,7 +813,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         <div
           data-ot-modal
           onClick={() => setConfigPlugin(null)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}

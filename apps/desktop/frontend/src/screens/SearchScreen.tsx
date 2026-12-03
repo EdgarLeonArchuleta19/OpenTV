@@ -314,15 +314,6 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </button>
             )}
           </div>
-
-          <button
-            type="submit"
-            style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-            className="flex h-[56px] shrink-0 items-center gap-2.5 rounded-[16px] px-7 text-[17px] font-semibold shadow-[0_10px_30px_rgba(255,255,255,0.08)] transition hover:brightness-90 active:scale-[0.98] cursor-pointer"
-          >
-            <Search className="h-5 w-5" />
-            <span>Buscar</span>
-          </button>
         </form>
       </div>
 

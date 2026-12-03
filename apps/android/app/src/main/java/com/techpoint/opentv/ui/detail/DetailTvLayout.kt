@@ -34,7 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -328,7 +328,7 @@ internal fun DetailTvContent(
                 onClick = onToggleFavorite,
             )
             TvGlassButton(
-                icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
                 contentDescription = if (inMyList) "Quitar de Mi lista" else "Añadir a Mi lista",
                 active = inMyList,
                 onClick = onToggleMyList,
@@ -451,7 +451,7 @@ internal fun DetailTvContent(
                     },
                 ) {
                     Text(
-                        text = "Quizás te guste",
+                        text = "Recomendaciones",
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = OpenTvColors.Content,
@@ -517,11 +517,14 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
             overflow = TextOverflow.Ellipsis,
         )
 
+        val isSeriesLike = seasonsCount > 0 || item.type == "series" || item.type == "anime"
         val meta = buildList {
             if (item.score.isNotBlank() && item.score != "—") add("★ ${item.score}")
             if (item.year.isNotBlank() && item.year != "—") add(item.year)
-            val dur = formatDurationEs(item.duration)
-            if (dur.isNotBlank()) add(dur)
+            if (!isSeriesLike) {
+                val dur = formatDurationEs(item.duration)
+                if (dur.isNotBlank()) add(dur)
+            }
             if (seasonsCount > 0) add("$seasonsCount ${if (seasonsCount == 1) "temporada" else "temporadas"}")
         }
         if (meta.isNotEmpty()) {
@@ -779,6 +782,11 @@ private fun TvEpisodeCard(
     Column(
         modifier = modifier
             .width(200.dp)
+            .graphicsLayer {
+                val sc = if (focused) 1.04f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -801,10 +809,6 @@ private fun TvEpisodeCard(
                 modifier = Modifier.fillMaxSize(),
             )
             if (badge.isNotEmpty()) ResumeBadge(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
-            if (focused) {
-                // Frame drawn above the image.
-                Box(Modifier.fillMaxSize().border(2.dp, OpenTvColors.Content, TvThumbShape))
-            }
             if (progress > 0.02f) {
                 Box(
                     modifier = Modifier
@@ -831,6 +835,14 @@ private fun TvEpisodeCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (episode.runtimeMin > 0) {
+            Text(
+                text = "${episode.runtimeMin} min",
+                fontSize = 10.5.sp,
+                color = OpenTvColors.fg(0.55f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -850,9 +862,14 @@ private fun TvLiteEpisodeCard(
         modifier = modifier
             .width(200.dp)
             .height(150.dp)
+            .graphicsLayer {
+                val sc = if (focused) 1.04f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
             .clip(TvThumbShape)
-            .background(if (focused) OpenTvColors.fg(0.122f) else OpenTvColors.fg(0.051f))
-            .border(if (focused) 2.dp else 1.dp, if (focused) OpenTvColors.Content else OpenTvColors.fg(0.09f), TvThumbShape)
+            .background(if (focused) OpenTvColors.fg(0.14f) else OpenTvColors.fg(0.051f))
+            .border(1.dp, OpenTvColors.fg(0.09f), TvThumbShape)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -908,35 +925,24 @@ private fun TvRelatedPoster(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(10.dp)
-    Column(
+    Box(
         modifier = modifier
             .width(104.dp)
+            .aspectRatio(2f / 3f)
+            .graphicsLayer {
+                val sc = if (focused) 1.05f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
+            .clip(shape)
+            .background(OpenTvColors.CardSurface)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(shape)
-                .background(OpenTvColors.CardSurface),
-        ) {
-            OpenTvImage(
-                url = item.poster,
-                contentDescription = item.title,
-                targetWidthPx = 240,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (focused) {
-                Box(Modifier.fillMaxSize().border(2.dp, OpenTvColors.Content, shape))
-            }
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = item.title,
-            fontSize = 10.5.sp,
-            color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.702f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        OpenTvImage(
+            url = item.poster,
+            contentDescription = item.title,
+            targetWidthPx = 240,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }

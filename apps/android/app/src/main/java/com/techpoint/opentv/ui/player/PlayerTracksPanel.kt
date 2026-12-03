@@ -99,11 +99,14 @@ internal fun PlayerTracksPanel(
     nightMode: Boolean = false,
     speed: Float,
     searchingMoreSubs: Boolean,
+    translatingSub: Boolean = false,
+    canTranslateSub: Boolean = false,
     canPickLocalFile: Boolean,
     onSelectAudio: (TrackChoice) -> Unit,
     onSelectText: (TrackChoice?) -> Unit,
     onSelectExternal: (ExternalSubtitle) -> Unit,
     onSearchMore: () -> Unit,
+    onTranslateToSpanish: () -> Unit = {},
     onPickLocalFile: () -> Unit,
     onSubtitleSize: (Float) -> Unit,
     onSubtitlePreset: (String) -> Unit,
@@ -168,6 +171,15 @@ internal fun PlayerTracksPanel(
                     .filter { it.isNotBlank() }
                     .joinToString(" · ")
                 add(PanelEntry("x:${sub.id}", name, detail, sub.id == activeExternalId) { onSelectExternal(sub) })
+            }
+            if (canTranslateSub) {
+                add(
+                    PanelEntry(
+                        key = "s:translate",
+                        primary = if (translatingSub) "Traduciendo al español…" else "Traducir al español",
+                        secondary = "Traductor automático",
+                    ) { onTranslateToSpanish() },
+                )
             }
             add(
                 PanelEntry(

@@ -250,6 +250,7 @@ fun VodPlayerScreen(
     var epDrawerSeason by remember(episode?.season) { mutableIntStateOf(episode?.season ?: 1) }
     var externalSubs by remember { mutableStateOf<List<ExternalSubtitle>>(emptyList()) }
     var searchingMoreSubs by remember { mutableStateOf(false) }
+    var translatingSub by remember { mutableStateOf(false) }
     // External subtitle currently attached (so the panel can mark it as the current choice).
     var activeExternalSubId by remember(episode?.id, initialSource?.id) { mutableStateOf<String?>(null) }
     // Phone "Audio y subtítulos" button: focus returns to it when the panel was opened by keyboard/D-pad.
@@ -307,6 +308,75 @@ fun VodPlayerScreen(
                 externalSubs = SubtitleOrder.merge(externalSubs, found)
             } finally {
                 searchingMoreSubs = false
+            }
+        }
+    }
+
+    fun translateSubtitleToSpanish() {
+        if (translatingSub) return
+        val translatable = externalSubs.filterNot { it.id.startsWith("tr_") }
+        val active = translatable.firstOrNull { it.id == activeExternalSubId }
+        fun isSpanish(s: ExternalSubtitle): Boolean {
+            val l = s.lang.lowercase()
+            return l.startsWith("es") || l.startsWith("spa") || l == "spl" || l == "ea" ||
+                s.label.contains("español", ignoreCase = true) || s.label.contains("latino", ignoreCase = true)
+        }
+        fun isEnglish(s: ExternalSubtitle): Boolean {
+            val l = s.lang.lowercase()
+            return l.startsWith("en") || l.startsWith("eng") ||
+                s.label.contains("inglés", ignoreCase = true) || s.label.contains("english", ignoreCase = true)
+        }
+        val candidate = (if (active != null && !isSpanish(active)) active else null)
+            ?: translatable.firstOrNull(::isEnglish)
+            ?: translatable.firstOrNull { !isSpanish(it) }
+            ?: active
+            ?: translatable.firstOrNull()
+            ?: return
+
+        val trId = "tr_${candidate.id}"
+        externalSubs.firstOrNull { it.id == trId }?.let { existing ->
+            activeExternalSubId = existing.id
+            player.attachExternalSubtitle(existing.url, existing.lang, existing.label)
+            return
+        }
+
+        translatingSub = true
+        scope.launch {
+            try {
+                val payload = if (candidate.url.startsWith("content://", ignoreCase = true)) {
+                    val localText = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ctx.contentResolver.openInputStream(android.net.Uri.parse(candidate.url))
+                                ?.bufferedReader()
+                                ?.use { it.readText() }
+                        }.getOrNull().orEmpty()
+                    }
+                    buildJsonObject {
+                        put("text", localText)
+                        put("target", "es")
+                    }
+                } else {
+                    buildJsonObject {
+                        put("url", candidate.url)
+                        put("target", "es")
+                    }
+                }
+                val res = RustServiceBridge.callRpc("translateSubtitle", payload)
+                val trUrl = (res["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (trUrl != null) {
+                    val entry = ExternalSubtitle(
+                        id = trId,
+                        url = trUrl,
+                        lang = "es",
+                        label = "Español (Traducido)",
+                        source = "Traductor · ${candidate.label}",
+                    )
+                    externalSubs = listOf(entry) + externalSubs.filterNot { it.id == trId }
+                    activeExternalSubId = trId
+                    player.attachExternalSubtitle(trUrl, "es", entry.label)
+                }
+            } finally {
+                translatingSub = false
             }
         }
     }
@@ -1222,6 +1292,8 @@ fun VodPlayerScreen(
                 nightMode = playbackPrefs.nightMode,
                 speed = state.speed,
                 searchingMoreSubs = searchingMoreSubs,
+                translatingSub = translatingSub,
+                canTranslateSub = externalSubs.any { !it.id.startsWith("tr_") },
                 canPickLocalFile = !ui.isTv,
                 onSelectAudio = { player.selectAudioTrack(it) },
                 onSelectText = { track ->
@@ -1233,6 +1305,7 @@ fun VodPlayerScreen(
                     player.attachExternalSubtitle(sub.url, sub.lang, sub.label)
                 },
                 onSearchMore = { searchMoreSubtitles() },
+                onTranslateToSpanish = { translateSubtitleToSpanish() },
                 onPickLocalFile = { runCatching { localSubLauncher.launch(arrayOf("*/*")) } },
                 onSubtitleSize = onSubtitleSize,
                 onSubtitlePreset = onSubtitlePreset,

@@ -1148,7 +1148,7 @@ const LiveTvScreenView: React.FC<LiveTvScreenProps> = ({
       {guideOpen && (
         <div
           onClick={() => setGuideOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/68 p-7 backdrop-blur-md"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-7"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1274,7 +1274,7 @@ const LiveTvScreenView: React.FC<LiveTvScreenProps> = ({
       {scheduleOpen && activeChannel && (
         <div
           onClick={() => setScheduleOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}

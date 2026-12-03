@@ -482,7 +482,7 @@ export const PickerSelect: React.FC<{
           role="listbox"
           aria-label={label}
           onKeyDown={onListKey}
-          className="ot-scroll absolute top-full left-0 z-30 mt-2 max-h-[320px] min-w-[180px] overflow-y-auto rounded-2xl border border-fg/[0.1] bg-[#16161b]/98 p-1.5 shadow-[0_20px_55px_rgba(0,0,0,0.72)] backdrop-blur-xl light:bg-surface light:shadow-[0_18px_50px_rgba(0,0,0,0.16)]"
+          className="ot-scroll absolute top-full left-0 z-30 mt-2 max-h-[320px] min-w-[180px] overflow-y-auto rounded-2xl border border-fg/[0.1] bg-[#16161b]/98 p-1.5 shadow-[0_20px_55px_rgba(0,0,0,0.72)] light:bg-surface light:shadow-[0_18px_50px_rgba(0,0,0,0.16)]"
         >
           {options.map((o, i) => {
             const selected = o.value === value;
@@ -552,7 +552,7 @@ export const SourcePickerModal: React.FC<{
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}

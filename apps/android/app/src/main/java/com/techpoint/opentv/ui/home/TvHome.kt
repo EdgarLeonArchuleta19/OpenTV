@@ -557,8 +557,8 @@ fun TvPosterCard(
             Modifier
                 .fillMaxSize()
                 .border(
-                    width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) ui.accent.color else OpenTvColors.fg(0.059f),
+                    width = 1.dp,
+                    color = OpenTvColors.fg(0.059f),
                     shape = shape,
                 ),
         )
@@ -782,7 +782,7 @@ private fun TvHero(
             }
             Spacer(Modifier.height(1.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvHeroButton("Reproducir", Icons.Rounded.PlayArrow, primary = true, onClick = { onPlay(item) }, modifier = upMod.focusRequester(playFocus))
+                TvHeroButton("Reproducir", Icons.Rounded.PlayArrow, primary = false, onClick = { onPlay(item) }, modifier = upMod.focusRequester(playFocus))
                 TvHeroButton("Más información", Icons.Rounded.Info, primary = false, onClick = { onDetails(item) }, modifier = upMod)
                 TvHeroRoundButton(
                     icon = if (inList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
@@ -844,8 +844,17 @@ private fun TvHeroButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(6.dp)
-    val bg = if (primary) ui.accent.color else if (OpenTvColors.isLight) OpenTvColors.fg(0.08f) else Color(0x883A3A40)
-    val fg = if (primary) ui.accent.onAccent else OpenTvColors.Content
+    val bg = when {
+        focused -> OpenTvColors.Content
+        primary -> ui.accent.color
+        OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
+        else -> Color(0x883A3A40)
+    }
+    val fg = when {
+        focused -> OpenTvColors.OnContent
+        primary -> ui.accent.onAccent
+        else -> OpenTvColors.Content
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -855,11 +864,10 @@ private fun TvHeroButton(
                 scaleX = s
                 scaleY = s
             }
-            .tvFocusRing(focused, 6.dp, OpenTvColors.FocusRing)
             .height(38.dp)
             .clip(shape)
             .background(bg)
-            .then(if (!primary) Modifier.border(1.dp, OpenTvColors.fg(0.16f), shape) else Modifier)
+            .then(if (!primary && !focused) Modifier.border(1.dp, OpenTvColors.fg(0.16f), shape) else Modifier)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 19.dp),
@@ -873,6 +881,12 @@ private fun TvHeroButton(
 private fun TvHeroRoundButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val bg = when {
+        focused -> OpenTvColors.Content
+        OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
+        else -> Color(0x883A3A40)
+    }
+    val fg = if (focused) OpenTvColors.OnContent else OpenTvColors.Content
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -881,15 +895,14 @@ private fun TvHeroRoundButton(icon: ImageVector, description: String, onClick: (
                 scaleX = s
                 scaleY = s
             }
-            .tvFocusRing(focused, 19.dp, OpenTvColors.FocusRing)
             .size(38.dp)
             .clip(CircleShape)
-            .background(if (OpenTvColors.isLight) OpenTvColors.fg(0.08f) else Color(0x883A3A40))
-            .border(1.dp, OpenTvColors.fg(0.22f), CircleShape)
+            .background(bg)
+            .then(if (!focused) Modifier.border(1.dp, OpenTvColors.fg(0.22f), CircleShape) else Modifier)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        Icon(icon, contentDescription = description, tint = OpenTvColors.Content, modifier = Modifier.size(17.dp))
+        Icon(icon, contentDescription = description, tint = fg, modifier = Modifier.size(17.dp))
     }
 }
 

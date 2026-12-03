@@ -170,7 +170,7 @@ export const ProfilesScreen: React.FC<ProfilesScreenProps> = ({
         <div
           data-ot-modal
           onClick={() => setEditorProfile(null)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/72 p-6 backdrop-blur-md"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -276,7 +276,7 @@ export const ProfilesScreen: React.FC<ProfilesScreenProps> = ({
         <div
           data-ot-modal
           onClick={() => setPinTargetId(null)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/82 p-6"
         >
           <form
             onClick={(e) => e.stopPropagation()}

@@ -30,7 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -539,8 +539,8 @@ fun DetailScreen(
                             }
                             item {
                                 OpenTvRoundIconButton(
-                                    icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    contentDescription = if (inMyList) "En Mi lista" else "Mi lista",
+                                    icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                                    contentDescription = if (inMyList) "En Mi lista" else "Agregar a Mi lista",
                                     selected = inMyList,
                                     useAccentFill = true,
                                     onClick = { onToggleMyList(item) },
@@ -616,12 +616,12 @@ fun DetailScreen(
                 }
             }
 
-            // Exact v1 label: "Quizás te guste" with title neatly under each poster (`ficha.jpg`)
+            // "Recomendaciones" without title captions underneath
             if (detail.related.isNotEmpty()) {
                 item(key = "related_row") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "Quizás te guste",
+                            text = "Recomendaciones",
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.padding(horizontal = hPad),
                         )
@@ -632,7 +632,7 @@ fun DetailScreen(
                             items(detail.related, key = { it.id }) { rel ->
                                 PosterCard(
                                     item = rel,
-                                    showCaptionBelow = true,
+                                    showCaptionBelow = false,
                                     onClick = { onOpenRelated(rel) },
                                     width = if (ui.isTv) 132.dp else 118.dp,
                                 )
@@ -706,11 +706,14 @@ private fun DetailInfoColumn(
             }
         }
 
-        // Metadata line: 2026 · 1 h 45 min · HD
+        // Metadata line: 2026 · 1 h 45 min · HD (duration only for movies; series show per-episode duration)
+        val isSeriesLike = seasonsCount > 0 || item.type == "series" || item.type == "anime"
         val meta = buildList {
             if (item.year.isNotBlank() && item.year != "—") add(item.year)
-            val dur = formatDurationEs(item.duration)
-            if (dur.isNotBlank()) add(dur)
+            if (!isSeriesLike) {
+                val dur = formatDurationEs(item.duration)
+                if (dur.isNotBlank()) add(dur)
+            }
             if (seasonsCount > 0) add("$seasonsCount ${if (seasonsCount == 1) "temporada" else "temporadas"}")
             add("HD")
         }
@@ -903,16 +906,16 @@ private fun EpisodeRowCard(
             Text(
                 text = if (ui.liteMode) episode.displayTitle else "${episode.number}. ${episode.displayTitle}",
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = episode.displayOverview,
-                style = MaterialTheme.typography.labelMedium,
-                fontStyle = if (episode.hasOverview) FontStyle.Normal else FontStyle.Italic,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (episode.runtimeMin > 0) {
+                Text(
+                    text = "${episode.runtimeMin} min",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = OpenTvColors.TextMuted,
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         OpenTvRoundIconButton(

@@ -5,6 +5,7 @@ import {
   AudioLines,
   Captions,
   FileUp,
+  Languages,
   ListVideo,
   Maximize2,
   Minimize2,
@@ -406,6 +407,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const endButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const [subQuery, setSubQuery] = useState<string>('');
   const [subSearching, setSubSearching] = useState<boolean>(false);
+  const [subTranslating, setSubTranslating] = useState<boolean>(false);
   const subFileInputRef = useRef<HTMLInputElement>(null);
 
   const { item, episode, offlineUrl } = session;
@@ -1970,6 +1972,83 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   // Embedded first, then OpenSubtitles, SubDL and SubtitleCat (Latin-American Spanish first in each).
   const allSubs = useMemo(() => orderSubtitles([...embeddedSubs, ...extSubs]), [embeddedSubs, extSubs]);
 
+  const translateSubtitleToSpanish = useCallback(async () => {
+    if (subTranslating) return;
+    const translatable = allSubs.filter((s) => s.burnIndex === undefined && !s.id.startsWith('tr_'));
+    const active = translatable.find((s) => s.id === activeSubId);
+    const isSpanish = (s: ExternalSubtitle) => /^(es|spa|spl|ea)/i.test(s.lang || '') || /español|latino/i.test(s.label || '');
+    const isEnglish = (s: ExternalSubtitle) => /^(en|eng)/i.test(s.lang || '') || /inglés|english/i.test(s.label || '');
+    const candidate =
+      (active && !isSpanish(active) ? active : null) ||
+      translatable.find(isEnglish) ||
+      translatable.find((s) => !isSpanish(s)) ||
+      active ||
+      translatable[0];
+    if (!candidate) {
+      notify('Primero carga o busca un subtítulo para traducir');
+      return;
+    }
+
+    const trId = `tr_${candidate.id}`;
+    const cachedCues = subCueCacheRef.current.get(trId);
+    if (cachedCues && cachedCues.length > 0) {
+      activeSubIdRef.current = trId;
+      setActiveSubId(trId);
+      setSubCues(cachedCues);
+      notify('Subtítulos traducidos al español');
+      return;
+    }
+
+    setSubTranslating(true);
+    notify('Traduciendo subtítulos al español…');
+    try {
+      const payload: Record<string, string> = { target: 'es' };
+      if (candidate.url) {
+        payload.url = candidate.directUrl || candidate.url;
+      } else {
+        const localCues = subCueCacheRef.current.get(candidate.id);
+        if (localCues && localCues.length > 0) {
+          const fmt = (sec: number) => {
+            const ms = Math.max(0, Math.round(sec * 1000));
+            const h = Math.floor(ms / 3_600_000);
+            const m = Math.floor((ms % 3_600_000) / 60_000);
+            const s = Math.floor((ms % 60_000) / 1000);
+            const r = ms % 1000;
+            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(r).padStart(3, '0')}`;
+          };
+          payload.text = localCues.map((c, i) => `${i + 1}\n${fmt(c.start)} --> ${fmt(c.end)}\n${c.text}\n`).join('\n');
+        }
+      }
+      const res = await desktopApi.service<{ url?: string; text?: string; errorText?: string }>('translateSubtitle', payload);
+      if (!res?.text) {
+        notify(res?.errorText || 'No se pudieron traducir los subtítulos');
+        return;
+      }
+      const cues = parseSubtitles(res.text);
+      if (cues.length === 0) {
+        notify('La traducción no devolvió líneas válidas');
+        return;
+      }
+      subCueCacheRef.current.set(trId, cues);
+      const entry: ExternalSubtitle = {
+        id: trId,
+        url: res.url || '',
+        lang: 'es',
+        label: 'Español (Traducido)',
+        source: `Traductor · ${candidate.label}`,
+      };
+      setExtSubs((prev) => [entry, ...prev.filter((x) => x.id !== trId)]);
+      activeSubIdRef.current = trId;
+      setActiveSubId(trId);
+      setSubCues(cues);
+      notify('Subtítulos traducidos al español');
+    } catch {
+      notify('No se pudieron traducir los subtítulos');
+    } finally {
+      setSubTranslating(false);
+    }
+  }, [activeSubId, allSubs, notify, subTranslating]);
+
   const showHud = hudVisible || !playing || subsOpen || audioOpen || episodesOpen || loading || Boolean(errorMsg);
 
   const videoObjectClass =
@@ -2259,7 +2338,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             type="button"
             onClick={onExit}
             aria-label="Volver"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/22 bg-[#141418]/78 text-white transition hover:scale-105 hover:bg-white/18 cursor-pointer"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#0e0e11]/75 text-white transition hover:scale-105 hover:bg-white/20 cursor-pointer"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -2275,9 +2354,9 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Bottom Netflix-style HUD (`07-inicio-hero-perfiles.css` + `08-en-vivo-reproductor.css`) */}
+      {/* Bottom HUD (`vod-controls`: Thin Seek Bar + 3-Group Control Row) */}
       <div
-        className={`absolute inset-x-0 bottom-0 z-20 space-y-4 bg-gradient-to-t from-black/92 via-black/62 to-transparent px-10 pt-16 pb-6 transition-opacity duration-200 ${
+        className={`absolute inset-x-0 bottom-0 z-20 space-y-3.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-8 pt-20 pb-7 transition-opacity duration-200 ${
           showHud && (started || Boolean(offlineUrl)) ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
@@ -2648,6 +2727,15 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
             >
               <FileUp className="h-3.5 w-3.5" />
               <span>Cargar archivo .srt / .vtt / .ass</span>
+            </button>
+            <button
+              type="button"
+              disabled={subTranslating || allSubs.length === 0}
+              onClick={() => void translateSubtitleToSpanish()}
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-white/12 bg-white/[0.05] text-[12.5px] font-semibold text-white/85 hover:bg-white/12 cursor-pointer disabled:opacity-45"
+            >
+              <Languages className={`h-3.5 w-3.5 ${subTranslating ? 'animate-pulse' : ''}`} />
+              <span>{subTranslating ? 'Traduciendo al español…' : 'Traducir subtítulos al español'}</span>
             </button>
             <input
               ref={subFileInputRef}

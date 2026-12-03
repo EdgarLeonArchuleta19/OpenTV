@@ -40,6 +40,7 @@ pub fn build_router(state: ServiceState) -> Router {
         .route("/hls/{token}/{encoded}", any(handle_hls_child))
         .route("/sub/{token}", get(handle_subtitle))
         .route("/subdl/{token}", get(handle_subdl))
+        .route("/subtr/{token}", get(handle_subtr))
         .route("/t/{token}/{*rest}", any(handle_torrent_stream))
         .route("/d/{id}/{*rest}", any(handle_download_stream))
         .route("/local/{token}/{*rest}", any(handle_local_stream))
@@ -190,6 +191,10 @@ async fn handle_subtitle(
 
 async fn handle_subdl(State(state): State<ServiceState>, Path(token): Path<String>) -> Response {
     state.subdl.serve(&token).await
+}
+
+async fn handle_subtr(State(state): State<ServiceState>, Path(token): Path<String>) -> Response {
+    state.sub_translate.serve(&token).await
 }
 
 async fn handle_torrent_stream(
@@ -600,6 +605,13 @@ pub async fn dispatch(state: &ServiceState, method: &str, params: &Value) -> Val
         }
 
         "subdlSearch" => ok(state.subdl.search(params, &base_url).await),
+        "translateSubtitle" => {
+            let token = state.config.auth_token.as_deref().unwrap_or("");
+            match state.sub_translate.translate(params, &base_url, token).await {
+                Ok(v) => ok(v),
+                Err(e) => fail(&e),
+            }
+        }
         // Intro / recap / credits timestamps (AniSkip, IntroDB, TheIntroDB) for one episode.
         "skipSegments" => ok(crate::skip_times::lookup(&state.dns, params).await),
 

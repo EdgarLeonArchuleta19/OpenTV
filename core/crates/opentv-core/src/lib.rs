@@ -16,6 +16,7 @@ pub mod rpc;
 pub mod safe_http;
 pub mod skip_times;
 pub mod storage;
+pub mod sub_translate;
 pub mod subdl;
 pub mod subtitlecat;
 pub mod tmdb;
@@ -40,6 +41,7 @@ use crate::images::ImageSizer;
 use crate::local_media::LocalMediaStore;
 use crate::mpv::MpvController;
 use crate::proxy::ProxyStore;
+use crate::sub_translate::SubTranslate;
 use crate::subdl::SubDl;
 use crate::subtitlecat::SubtitleCat;
 use crate::tmdb::TmdbClient;
@@ -58,6 +60,7 @@ pub struct ServiceState {
     pub video_hash: VideoHasher,
     pub subtitlecat: SubtitleCat,
     pub subdl: SubDl,
+    pub sub_translate: SubTranslate,
     pub images: ImageSizer,
     pub torrents: TorrentEngine,
     pub downloads: DownloadManager,
@@ -99,6 +102,7 @@ impl ServiceState {
         let video_hash = VideoHasher::new(dns.clone());
         let subtitlecat = SubtitleCat::new(http.clone());
         let subdl = SubDl::new(dns.clone());
+        let sub_translate = SubTranslate::new(http.clone(), dns.clone());
         let images = ImageSizer::new(dns.clone(), cache_dir.clone(), config.low_memory);
         let torrents = TorrentEngine::new(http.clone(), cache_dir.clone(), config.low_memory);
         let downloads = DownloadManager::new(dns.clone(), torrents.clone(), downloads_dir);
@@ -127,6 +131,7 @@ impl ServiceState {
             video_hash,
             subtitlecat,
             subdl,
+            sub_translate,
             images,
             torrents,
             downloads,

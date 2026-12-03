@@ -103,21 +103,6 @@ const SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: React.ReactN
   { id: 'about', label: 'Acerca de', icon: <Info className="h-5 w-5" /> },
 ];
 
-const DESKTOP_SHORTCUTS: Array<[string, string]> = [
-  ['Espacio', 'Reproducir o pausar'],
-  ['← / →', 'Retroceder o adelantar 10 s'],
-  ['Rueda', 'Volumen (sobre el vídeo)'],
-  ['M', 'Silenciar'],
-  ['F o F11', 'Pantalla completa'],
-  ['Esc', 'Salir de pantalla completa o volver'],
-  ['P', 'Ventana flotante (PiP)'],
-  ['C', 'Abrir subtítulos'],
-  ['G', 'Guía de canales (en TV)'],
-  ['↑ / ↓', 'Canal anterior / siguiente (en TV)'],
-  ['Ctrl + F', 'Buscar'],
-  ['Ctrl + H', 'Inicio'],
-  ['Ctrl + ,', 'Ajustes'],
-];
 
 /**
  * Exact 1:1 replica of OpenTV v1 Settings Hub (`account.js` + `settings-hub.js` + `settings-desktop.js`
@@ -180,6 +165,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [runningDiag, setRunningDiag] = useState(false);
   const [diagRows, setDiagRows] = useState<Array<{ label: string; value: string; ok: boolean }> | null>(null);
+  const [clearHistoryConfirmOpen, setClearHistoryConfirmOpen] = useState(false);
 
   const runSystemDiagnostics = async () => {
     if (runningDiag) return;
@@ -715,11 +701,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {listTab === 'history' && watchProgress.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onClearHistory();
-                      onToast('Historial borrado');
-                    }}
-                    className="rounded-xl border border-[#ff8a8a]/30 bg-[#ff5a5a]/10 px-4 py-2 text-[13.5px] font-semibold text-[#ff8a8a] light:text-[#c62828] hover:bg-[#ff5a5a]/20 cursor-pointer"
+                    onClick={() => setClearHistoryConfirmOpen(true)}
+                    className="rounded-xl border border-fg/14 bg-fg/[0.07] px-4 py-2 text-[13.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer"
                   >
                     Borrar historial
                   </button>
@@ -1332,22 +1315,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </button>
                 </SettingRow>
               </SettingGroup>
-
-              <div className="pt-1">
-                <div className="mb-4 text-[13.5px] font-bold tracking-[0.09em] text-fg/50 light:text-muted uppercase">
-                  Atajos de teclado
-                </div>
-                <div className="grid grid-cols-1 gap-x-10 gap-y-3 md:grid-cols-2">
-                  {DESKTOP_SHORTCUTS.map(([key, desc]) => (
-                    <div key={key} className="flex items-center gap-3.5 text-[15.5px] text-fg/80">
-                      <kbd className="min-w-[66px] rounded-[9px] border border-fg/18 bg-fg/[0.06] px-3 py-1.5 text-center text-[14px] font-semibold text-fg">
-                        {key}
-                      </kbd>
-                      <span>{desc}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           )}
 
@@ -1357,9 +1324,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <h1 className="font-display text-[36px] font-semibold tracking-[-0.02em] text-fg">Acerca de</h1>
 
               <div className="flex items-center gap-5 border-b border-fg/[0.08] pb-6">
-                <div className="flex h-18 w-18 items-center justify-center rounded-[20px] border border-fg/10 bg-surface-alt">
-                  <OpenTvLogo className="h-10 w-10 text-fg" />
-                </div>
+                <OpenTvLogo className="h-12 w-12 shrink-0 text-fg" />
                 <div>
                   <div className="font-display text-[36px] leading-none font-bold text-fg">OpenTV</div>
                   <div className="mt-2 text-[16.5px] text-fg/60 light:text-muted">
@@ -1425,6 +1390,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           )}
         </div>
       </main>
+
+      {clearHistoryConfirmOpen && (
+        <div
+          data-ot-modal
+          onClick={() => setClearHistoryConfirmOpen(false)}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/78 p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="ot-fade-up w-full max-w-[420px] space-y-5 rounded-[22px] border border-fg/12 bg-surface p-7 shadow-2xl"
+          >
+            <div className="space-y-2">
+              <h3 className="font-display text-[21px] font-bold text-fg">¿Borrar historial?</h3>
+              <p className="text-[14px] leading-relaxed text-fg/65 light:text-muted">
+                Se eliminará todo tu historial de reproducción y el progreso guardado de «Seguir viendo». Esta acción no se puede deshacer.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setClearHistoryConfirmOpen(false)}
+                className="rounded-xl border border-fg/14 bg-fg/[0.07] px-5 py-2 text-[14px] font-semibold text-fg hover:bg-fg/15 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearHistory();
+                  setClearHistoryConfirmOpen(false);
+                  onToast('Historial borrado');
+                }}
+                className="rounded-xl border border-[#ff8a8a]/30 bg-[#ff5a5a]/15 px-5 py-2 text-[14px] font-semibold text-[#ff8a8a] light:text-[#c62828] hover:bg-[#ff5a5a]/25 cursor-pointer"
+              >
+                Borrar historial
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

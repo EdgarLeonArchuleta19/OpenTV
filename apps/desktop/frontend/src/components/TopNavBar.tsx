@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Search, Wifi } from 'lucide-react';
+import { Bookmark, Search, Wifi } from 'lucide-react';
 import type { HomeTabId, UserProfile } from '../types/models';
 import { OpenTvLogo } from './CommonComponents';
 import { ProfileAvatar } from './Avatars';
@@ -59,7 +59,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       style={{ paddingLeft: 'var(--ot-gutter)', paddingRight: 'var(--ot-gutter)' }}
       className={`absolute top-0 right-0 left-0 z-30 flex h-[68px] lg:h-[76px] items-center justify-between gap-2 transition-[background-color,box-shadow,backdrop-filter] duration-300 ${
         scrolled
-          ? 'bg-page/82 backdrop-blur-md shadow-[0_1px_0_rgba(255,255,255,0.06)] light:bg-page/86 light:shadow-[0_1px_0_rgba(0,0,0,0.08)]'
+          ? 'bg-page/94 shadow-[0_1px_0_rgba(255,255,255,0.06)] light:bg-page/96 light:shadow-[0_1px_0_rgba(0,0,0,0.08)]'
           : 'bg-gradient-to-b from-[#08080a]/75 via-[#08080a]/30 to-transparent light:from-page/85 light:via-page/40'
       }`}
     >
@@ -109,7 +109,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             onClick={onOpenSearch}
             title="Buscar (Ctrl+F)"
             aria-label="Buscar"
-            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg backdrop-blur-md transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
           >
             <Search className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
           </button>
@@ -120,9 +120,9 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={onOpenMyList}
           title="Mi lista"
           aria-label="Mi lista"
-          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg backdrop-blur-md transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
         >
-          <BookmarkPlus className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
+          <Bookmark className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
         </button>
 
         <button

@@ -71,7 +71,7 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
       }}
       className={`fixed inset-x-0 ${isFullscreen ? 'top-0' : 'top-[36px]'} bottom-0 z-[9990] flex items-center justify-center px-6`}
     >
-      <div className="w-full max-w-[440px] rounded-[28px] border border-fg/[0.1] bg-surface/90 p-9 text-center shadow-[0_32px_90px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+      <div className="w-full max-w-[440px] rounded-[28px] border border-fg/[0.1] bg-surface/97 p-9 text-center shadow-[0_32px_90px_rgba(0,0,0,0.65)]">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] border border-fg/[0.1] bg-fg/[0.06]">
           <OpenTvLogo className="h-8 w-auto text-fg" />
         </div>

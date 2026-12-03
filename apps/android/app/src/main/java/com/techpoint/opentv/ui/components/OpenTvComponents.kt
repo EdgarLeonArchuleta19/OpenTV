@@ -577,7 +577,7 @@ fun HeroBanner(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OpenTvPrimaryButton(
+                OpenTvGlassButton(
                     text = "Reproducir",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = { onPlay(item) },
@@ -645,7 +645,6 @@ fun OpenTvPrimaryButton(
             }
             .clip(shape)
             .background(ui.accent.color)
-            .then(if (focused) Modifier.border(3.dp, OpenTvColors.FocusRing, shape) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 20.dp),
     ) {

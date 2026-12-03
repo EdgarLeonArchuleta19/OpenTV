@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import com.techpoint.opentv.R
 import androidx.compose.ui.unit.sp
@@ -639,6 +640,7 @@ private fun SettingsDetailPanel(
             val removable = shownTab != "history"
             val gridFocus = remember { FocusRequester() }
             val tabsFocus = remember { FocusRequester() }
+            var confirmClearHistory by remember { mutableStateOf(false) }
             // After a removal, focus moves to the card that took its place (or the tabs).
             var refocusIdx by remember { mutableIntStateOf(-1) }
             LaunchedEffect(items.size, refocusIdx) {
@@ -678,13 +680,8 @@ private fun SettingsDetailPanel(
                             Box(Modifier.leftExitGroup()) {
                                 SetButton(
                                     text = "Borrar historial",
-                                    onClick = {
-                                        onClearHistory()
-                                        onShowToast("Historial borrado")
-                                        refocusIdx = 0
-                                    },
+                                    onClick = { confirmClearHistory = true },
                                     icon = Icons.Rounded.Delete,
-                                    danger = true,
                                 )
                             }
                         }
@@ -738,6 +735,36 @@ private fun SettingsDetailPanel(
                         )
                     }
                 }
+            }
+            if (confirmClearHistory) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearHistory = false },
+                    containerColor = OpenTvColors.CardSurface,
+                    titleContentColor = OpenTvColors.Content,
+                    textContentColor = OpenTvColors.TextSecondary,
+                    title = { Text("¿Borrar historial?", fontWeight = FontWeight.Bold) },
+                    text = { Text("Se eliminará todo tu historial de reproducción y el progreso guardado de «Seguir viendo». Esta acción no se puede deshacer.") },
+                    confirmButton = {
+                        SetButton(
+                            text = "Borrar historial",
+                            onClick = {
+                                confirmClearHistory = false
+                                onClearHistory()
+                                onShowToast("Historial borrado")
+                                refocusIdx = 0
+                            },
+                            danger = true,
+                            height = 34.dp,
+                        )
+                    },
+                    dismissButton = {
+                        SetButton(
+                            text = "Cancelar",
+                            onClick = { confirmClearHistory = false },
+                            height = 34.dp,
+                        )
+                    },
+                )
             }
         }
 
@@ -1105,22 +1132,12 @@ private fun SettingsDetailPanel(
                         .bottomDivider()
                         .padding(bottom = 16.dp),
                 ) {
-                    val tile = RoundedCornerShape(16.dp)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(tile)
-                            .background(OpenTvColors.CardSurface)
-                            .border(1.dp, OpenTvColors.fg(0.102f), tile),
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_opentv_logo),
-                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(OpenTvColors.Content),
-                            contentDescription = "OpenTV",
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_opentv_logo),
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(OpenTvColors.Content),
+                        contentDescription = "OpenTV",
+                        modifier = Modifier.size(40.dp),
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("OpenTV", color = SetColors.Text, fontSize = tsp(28f), fontWeight = FontWeight.Bold, lineHeight = tsp(30f))
                         Text(

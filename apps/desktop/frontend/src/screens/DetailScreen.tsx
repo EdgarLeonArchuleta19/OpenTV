@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bookmark,
+  BookmarkPlus,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -29,7 +30,7 @@ import { desktopApi, resizedImageUrl } from '../services/tauri';
 import { isLiteMode } from '../services/liteMode';
 import { PosterCard, ScrollRow, SourcePickerModal, useDragScroll } from '../components/CommonComponents';
 import { EpisodeThumb } from '../components/EpisodeThumb';
-import { episodeOverview, episodeTitle } from '../services/episodeDisplay';
+import { episodeTitle } from '../services/episodeDisplay';
 import { isFinished, resumeEpisodeOf } from '../services/continueWatching';
 
 interface DetailScreenProps {
@@ -381,9 +382,10 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
     onToast(res?.returnValue === false ? 'No se pudo iniciar la descarga' : 'Descarga iniciada en segundo plano');
   };
 
+  const isSeriesLike = item.type === 'series' || item.type === 'anime' || detail.seasons.length > 0;
   const metaLine = [
     item.year && item.year !== '—' ? item.year : null,
-    item.duration && item.duration !== '—' ? formatDuration(item.duration) : null,
+    !isSeriesLike && item.duration && item.duration !== '—' ? formatDuration(item.duration) : null,
     detail.seasons.length > 0
       ? `T${selectedSeason} · ${seasonEpisodes.length} ep.`
       : null,
@@ -530,11 +532,11 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           ) : (
             <>
               {/* [▶ Reproducir / Reanudar]  [☰ Fuentes] */}
-              <button
-                  type="button"
-                  onClick={() => triggerPlay(defaultEpisode, false)}
-                  className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-[14px] border border-fg/[0.09] bg-fg/[0.06] pr-5 pl-6 text-[15px] font-bold text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
-                >
+                  <button
+                    type="button"
+                    onClick={() => triggerPlay(defaultEpisode, false)}
+                    className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-full border border-fg/[0.12] bg-fg/[0.08] pr-5 pl-6 text-[15px] font-bold text-fg transition duration-150 hover:border-fg/25 hover:bg-fg/[0.15] active:scale-[0.97] cursor-pointer"
+                  >
                   <Play className="h-5 w-5 fill-current" />
                   <span>
                     {canResume && activeProgress
@@ -562,7 +564,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               <button
                 type="button"
                 onClick={() => triggerPlay(defaultEpisode, true)}
-                className="flex h-[48px] items-center gap-2.5 rounded-[14px] border border-fg/[0.09] bg-fg/[0.06] px-5 text-[14.5px] font-semibold text-fg transition hover:border-fg/20 hover:bg-fg/[0.12] cursor-pointer"
+                className="flex h-[48px] items-center gap-2.5 rounded-full border border-fg/[0.12] bg-fg/[0.08] px-5 text-[14.5px] font-semibold text-fg transition duration-150 hover:border-fg/25 hover:bg-fg/[0.15] active:scale-[0.97] cursor-pointer"
               >
                 <ListFilter className="h-4 w-4" />
                 <span>Cambiar fuentes</span>
@@ -598,7 +600,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 : 'border-fg/[0.09] bg-fg/[0.06] text-fg/85 hover:border-fg/20 hover:bg-fg/[0.12]'
             }`}
           >
-            <Bookmark className={`h-5 w-5 ${inMyList ? 'fill-current' : ''}`} />
+            {inMyList ? <Check className="h-5 w-5" /> : <BookmarkPlus className="h-5 w-5" />}
           </button>
 
           {/* Descargar ↓ (`ficha.jpg`) */}
@@ -728,12 +730,12 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                             <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                           </span>
                         </div>
-                        <span className="line-clamp-1 text-[15px] font-semibold text-fg">{episodeTitle(ep)}</span>
-                        <p
-                          className={`line-clamp-3 text-[12.5px] leading-snug text-fg/55 light:text-muted ${ep.overview?.trim() ? '' : 'italic'}`}
-                        >
-                          {episodeOverview(ep)}
-                        </p>
+                        <span className="line-clamp-2 text-[15px] font-semibold text-fg">{episodeTitle(ep)}</span>
+                        {ep.runtimeMin ? (
+                          <span className="text-[12px] font-medium text-fg/50 light:text-muted">
+                            {ep.runtimeMin} min
+                          </span>
+                        ) : null}
                         {pct > 2 && (
                           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-fg/15">
                             <div style={{ width: `${pct}%`, backgroundColor: 'var(--ot-accent)' }} className="h-full" />
@@ -765,7 +767,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                           </span>
                         )}
                         <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition group-hover:opacity-100">
-                          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm">
+                          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/75 text-white">
                             <Play className="ml-0.5 h-5 w-5 fill-current" />
                           </div>
                         </div>
@@ -775,28 +777,26 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                           </div>
                         )}
                       </div>
-                      <div className="flex flex-1 flex-col gap-1 p-3.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[15px] font-semibold text-fg">
+                      <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[14.5px] font-semibold text-fg">
                             {ep.number}. {episodeTitle(ep)}
-                          </span>
-                          <button
-                            type="button"
-                            title="Elegir fuente"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              triggerPlay(ep, true);
-                            }}
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg/50 light:text-muted opacity-0 transition hover:bg-fg/15 hover:text-fg group-hover:opacity-100 cursor-pointer"
-                          >
-                            <ListFilter className="h-3.5 w-3.5" />
-                          </button>
+                          </div>
+                          {ep.runtimeMin ? (
+                            <div className="mt-0.5 text-[12px] text-fg/50 light:text-muted">{ep.runtimeMin} min</div>
+                          ) : null}
                         </div>
-                        <p
-                          className={`line-clamp-2 text-[12.5px] leading-snug text-fg/55 light:text-muted ${ep.overview?.trim() ? '' : 'italic'}`}
+                        <button
+                          type="button"
+                          title="Elegir fuente"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerPlay(ep, true);
+                          }}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg/50 light:text-muted opacity-0 transition hover:bg-fg/15 hover:text-fg group-hover:opacity-100 cursor-pointer"
                         >
-                          {episodeOverview(ep)}
-                        </p>
+                          <ListFilter className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -820,16 +820,16 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       </div>
       </div>
 
-      {/* "Quizás te guste" below the fold on series; visible on scroll */}
+      {/* "Recomendaciones" */}
       {detail.related.length > 0 && (
-        <div className="relative z-10 mt-10 pb-16">
-          <ScrollRow title="Quizás te guste">
+        <div className={`relative z-10 pb-16 ${detail.seasons.length > 0 ? 'mt-4' : 'mt-10'}`}>
+          <ScrollRow title="Recomendaciones">
             {detail.related.map((rel) => (
               <PosterCard
                 key={rel.id}
                 item={rel}
                 compact
-                captionMode="title"
+                captionMode="none"
                 onSelect={onOpenRelated}
               />
             ))}
@@ -841,7 +841,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
       {synopsisOpen && (
         <div
           onClick={() => setSynopsisOpen(false)}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}
