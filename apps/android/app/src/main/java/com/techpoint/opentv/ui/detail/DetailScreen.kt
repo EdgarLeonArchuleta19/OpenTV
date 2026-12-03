@@ -533,7 +533,6 @@ fun DetailScreen(
                                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = if (isFavorite) "Quitar de favoritos" else "Añadir a favoritos",
                                     selected = isFavorite,
-                                    useAccentFill = true,
                                     onClick = { onToggleFavorite(item) },
                                 )
                             }
@@ -542,12 +541,11 @@ fun DetailScreen(
                                     icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
                                     contentDescription = if (inMyList) "En Mi lista" else "Agregar a Mi lista",
                                     selected = inMyList,
-                                    useAccentFill = true,
                                     onClick = { onToggleMyList(item) },
                                 )
                             }
                             item {
-                                OpenTvPrimaryButton(
+                                OpenTvGlassButton(
                                     text = "Cambiar fuentes",
                                     icon = Icons.Rounded.FilterList,
                                     onClick = { triggerPlay(defaultEpisode, forcePicker = true) },
@@ -558,7 +556,6 @@ fun DetailScreen(
                                     OpenTvRoundIconButton(
                                         icon = Icons.Rounded.Download,
                                         contentDescription = "Descargar",
-                                        useAccentFill = true,
                                         onClick = { triggerDownload(defaultEpisode) },
                                     )
                                 }
@@ -621,7 +618,7 @@ fun DetailScreen(
                 item(key = "related_row") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "Recomendaciones",
+                            text = "Quizás te guste",
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.padding(horizontal = hPad),
                         )
@@ -732,8 +729,7 @@ private fun DetailInfoColumn(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(OpenTvColors.GlassFill)
-                            .border(1.dp, OpenTvColors.GlassBorder, RoundedCornerShape(999.dp))
+                            .background(if (OpenTvColors.isLight) OpenTvColors.fg(0.08f) else OpenTvColors.fg(0.12f))
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
                         Text(g, fontSize = 12.5.sp, color = OpenTvColors.TextSecondary)
@@ -755,7 +751,7 @@ private fun DetailInfoColumn(
             Text(
                 text = item.synopsis,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = if (expandSynopsis) 12 else 3,
+                maxLines = if (expandSynopsis) 12 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (item.synopsis.length > 130) {

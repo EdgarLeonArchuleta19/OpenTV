@@ -255,12 +255,12 @@ body.is-lite *::after {
 /* Exact Detail screen design-8 right backdrop fade (`11-fuentes-stremio.css:283`) */
 .ot-detail-art-mask {
   -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.3) 20%, rgba(0, 0, 0, 0.8) 42%, #000 62%),
-    linear-gradient(to top, transparent 0%, rgba(0, 0, 0, 0.55) 22%, #000 50%);
+    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.12) 16%, rgba(0, 0, 0, 0.55) 42%, #000 70%),
+    linear-gradient(to top, transparent 0%, rgba(0, 0, 0, 0.32) 30%, rgba(0, 0, 0, 0.78) 55%, #000 80%);
   -webkit-mask-composite: source-in;
   mask-image:
-    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.3) 20%, rgba(0, 0, 0, 0.8) 42%, #000 62%),
-    linear-gradient(to top, transparent 0%, rgba(0, 0, 0, 0.55) 22%, #000 50%);
+    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.12) 16%, rgba(0, 0, 0, 0.55) 42%, #000 70%),
+    linear-gradient(to top, transparent 0%, rgba(0, 0, 0, 0.32) 30%, rgba(0, 0, 0, 0.78) 55%, #000 80%);
   mask-composite: intersect;
 }
 

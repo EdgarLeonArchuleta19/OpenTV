@@ -577,7 +577,7 @@ fun HeroBanner(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OpenTvGlassButton(
+                OpenTvPrimaryButton(
                     text = "Reproducir",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = { onPlay(item) },
@@ -681,9 +681,9 @@ fun OpenTvGlassButton(
     val shape = RoundedCornerShape(12.dp)
     val bg = when {
         focused && ui.isTv -> ui.accent.color
-        focused -> OpenTvColors.GlassFillFocus
-        selected -> OpenTvColors.GlassFillFocus
-        else -> if (OpenTvColors.isLight) OpenTvColors.fg(0.07f) else Color(0x88383840)
+        focused -> OpenTvColors.fg(0.24f)
+        selected -> OpenTvColors.fg(0.24f)
+        else -> if (OpenTvColors.isLight) OpenTvColors.fg(0.10f) else OpenTvColors.fg(0.15f)
     }
     val fg = if (focused && ui.isTv) ui.accent.onAccent else OpenTvColors.Content
 
@@ -700,11 +700,6 @@ fun OpenTvGlassButton(
             }
             .clip(shape)
             .background(bg)
-            .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) ui.accent.color else OpenTvColors.GlassBorderStrong,
-                shape = shape,
-            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp),
     ) {
@@ -732,8 +727,8 @@ fun OpenTvRoundIconButton(
     val focused by interaction.collectIsFocusedAsState()
     val bg = when {
         focused || useAccentFill -> ui.accent.color
-        selected -> OpenTvColors.Content.copy(alpha = 0x30 / 255f)
-        else -> if (OpenTvColors.isLight) OpenTvColors.CardSurface else Color(0x80141418)
+        selected -> OpenTvColors.fg(0.28f)
+        else -> if (OpenTvColors.isLight) OpenTvColors.fg(0.10f) else OpenTvColors.fg(0.15f)
     }
     val fg = when {
         focused || useAccentFill -> ui.accent.onAccent
@@ -747,11 +742,6 @@ fun OpenTvRoundIconButton(
             .size(size)
             .clip(CircleShape)
             .background(bg)
-            .border(
-                width = if (focused) 2.5.dp else if (useAccentFill) 0.dp else 1.dp,
-                color = if (focused) OpenTvColors.FocusRing else if (useAccentFill) Color.Transparent else OpenTvColors.Content.copy(alpha = 0.4f),
-                shape = CircleShape,
-            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Icon(imageVector = icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(19.dp))

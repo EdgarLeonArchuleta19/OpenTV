@@ -398,14 +398,9 @@ private fun TvTopIcon(icon: ImageVector, description: String, onClick: () -> Uni
             .background(
                 when {
                     focused -> ui.accent.color
-                    OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
-                    else -> Color(0x22FFFFFF)
+                    OpenTvColors.isLight -> OpenTvColors.fg(0.10f)
+                    else -> OpenTvColors.fg(0.15f)
                 },
-            )
-            .border(
-                width = 1.dp,
-                color = if (focused) ui.accent.color else OpenTvColors.fg(0.14f),
-                shape = CircleShape,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {

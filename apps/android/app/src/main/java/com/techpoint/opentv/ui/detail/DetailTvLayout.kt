@@ -451,7 +451,7 @@ internal fun DetailTvContent(
                     },
                 ) {
                     Text(
-                        text = "Recomendaciones",
+                        text = "Quizás te guste",
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = OpenTvColors.Content,
@@ -544,7 +544,7 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
                 fontSize = 13.sp,
                 lineHeight = 18.8.sp,
                 color = OpenTvColors.fg(0.82f), // white @ 82%
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -632,9 +632,9 @@ private fun TvPlayButton(
     val ui = LocalOpenTvUi.current
     val playInteraction = remember { MutableInteractionSource() }
     val playFocused by playInteraction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(12.dp)
-    val idleFill = OpenTvColors.fg(0.18f)
-    val playFg = if (playFocused) ui.accent.onAccent else OpenTvColors.Content
+    val shape = RoundedCornerShape(10.dp)
+    val playBg = if (playFocused) OpenTvColors.Content else ui.accent.color
+    val playFg = if (playFocused) OpenTvColors.OnContent else ui.accent.onAccent
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.graphicsLayer {
@@ -648,7 +648,7 @@ private fun TvPlayButton(
             modifier = playModifier
                 .height(42.dp)
                 .clip(shape)
-                .background(if (playFocused) ui.accent.color else idleFill)
+                .background(playBg)
                 .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)
                 .then(
                     if (progress > 0f) {
@@ -689,22 +689,28 @@ private fun TvGlassButton(
     val ui = LocalOpenTvUi.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = if (label == null) CircleShape else RoundedCornerShape(12.dp)
-    val fg = if (focused) ui.accent.onAccent else OpenTvColors.Content
+    val shape = if (label == null) CircleShape else RoundedCornerShape(10.dp)
+    val bg = when {
+        focused -> OpenTvColors.Content
+        active -> OpenTvColors.fg(0.28f)
+        OpenTvColors.isLight -> OpenTvColors.fg(0.10f)
+        else -> OpenTvColors.fg(0.15f)
+    }
+    val fg = if (focused) OpenTvColors.OnContent else OpenTvColors.Content
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .height(42.dp)
             .then(if (label == null) Modifier.width(42.dp) else Modifier)
-            // Discreet TV focus: accent fill + 1.05 scale (no outer ring, no layout shift).
+            // Discreet TV focus: white fill + 1.05 scale (no outer ring, no layout shift).
             .graphicsLayer {
                 val sc = if (focused) 1.05f else 1f
                 scaleX = sc
                 scaleY = sc
             }
             .clip(shape)
-            .background(if (focused) ui.accent.color else OpenTvColors.fg(0.18f))
+            .background(bg)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .then(if (label != null) Modifier.padding(horizontal = 16.dp) else Modifier),
     ) {

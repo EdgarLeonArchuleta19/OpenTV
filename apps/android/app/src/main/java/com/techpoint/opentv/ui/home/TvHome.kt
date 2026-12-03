@@ -782,7 +782,7 @@ private fun TvHero(
             }
             Spacer(Modifier.height(1.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvHeroButton("Reproducir", Icons.Rounded.PlayArrow, primary = false, onClick = { onPlay(item) }, modifier = upMod.focusRequester(playFocus))
+                TvHeroButton("Reproducir", Icons.Rounded.PlayArrow, primary = true, onClick = { onPlay(item) }, modifier = upMod.focusRequester(playFocus))
                 TvHeroButton("Más información", Icons.Rounded.Info, primary = false, onClick = { onDetails(item) }, modifier = upMod)
                 TvHeroRoundButton(
                     icon = if (inList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
@@ -847,8 +847,8 @@ private fun TvHeroButton(
     val bg = when {
         focused -> OpenTvColors.Content
         primary -> ui.accent.color
-        OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
-        else -> Color(0x883A3A40)
+        OpenTvColors.isLight -> OpenTvColors.fg(0.10f)
+        else -> OpenTvColors.fg(0.15f)
     }
     val fg = when {
         focused -> OpenTvColors.OnContent
@@ -867,7 +867,6 @@ private fun TvHeroButton(
             .height(38.dp)
             .clip(shape)
             .background(bg)
-            .then(if (!primary && !focused) Modifier.border(1.dp, OpenTvColors.fg(0.16f), shape) else Modifier)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 19.dp),
@@ -883,8 +882,8 @@ private fun TvHeroRoundButton(icon: ImageVector, description: String, onClick: (
     val focused by interaction.collectIsFocusedAsState()
     val bg = when {
         focused -> OpenTvColors.Content
-        OpenTvColors.isLight -> OpenTvColors.fg(0.08f)
-        else -> Color(0x883A3A40)
+        OpenTvColors.isLight -> OpenTvColors.fg(0.10f)
+        else -> OpenTvColors.fg(0.15f)
     }
     val fg = if (focused) OpenTvColors.OnContent else OpenTvColors.Content
     Box(
@@ -898,7 +897,6 @@ private fun TvHeroRoundButton(icon: ImageVector, description: String, onClick: (
             .size(38.dp)
             .clip(CircleShape)
             .background(bg)
-            .then(if (!focused) Modifier.border(1.dp, OpenTvColors.fg(0.22f), CircleShape) else Modifier)
             .rememberFocus()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {

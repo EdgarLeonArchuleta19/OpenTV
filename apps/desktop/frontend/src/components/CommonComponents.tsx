@@ -135,8 +135,8 @@ export const PosterCard: React.FC<{
     <button
       type="button"
       onClick={() => (onSelect ? onSelect(item) : onClick?.())}
-      onPointerEnter={() => prefetchImage(item.backdrop || item.poster, 1280)}
-      onFocus={() => prefetchImage(item.backdrop || item.poster, 1280)}
+      onPointerEnter={() => prefetchImage(item.backdrop || item.poster, 1600)}
+      onFocus={() => prefetchImage(item.backdrop || item.poster, 1600)}
       className={`group relative flex shrink-0 flex-col text-left select-none transition-transform duration-200 hover:z-20 hover:scale-[1.04] focus:outline-none cursor-pointer ${widthClass}`}
     >
       {/* The hover shadow lives on `.ot-lift-shadow::after` (only its opacity animates). */}

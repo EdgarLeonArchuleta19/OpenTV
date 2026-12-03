@@ -109,9 +109,9 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             onClick={onOpenSearch}
             title="Buscar (Ctrl+F)"
             aria-label="Buscar"
-            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+            className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full bg-white/[0.15] text-white backdrop-blur-[8px] transition duration-150 hover:bg-white/[0.25] light:bg-fg/[0.10] light:text-fg light:hover:bg-fg/[0.18] cursor-pointer"
           >
-            <Search className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
+            <Search className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" strokeWidth={2.1} />
           </button>
         )}
 
@@ -120,9 +120,9 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={onOpenMyList}
           title="Mi lista"
           aria-label="Mi lista"
-          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg transition hover:border-white/[0.24] hover:bg-white/[0.21] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+          className="flex h-9 w-9 xl:h-10 xl:w-10 items-center justify-center rounded-full bg-white/[0.15] text-white backdrop-blur-[8px] transition duration-150 hover:bg-white/[0.25] light:bg-fg/[0.10] light:text-fg light:hover:bg-fg/[0.18] cursor-pointer"
         >
-          <Bookmark className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" />
+          <Bookmark className="h-[17px] w-[17px] xl:h-[18px] xl:w-[18px]" strokeWidth={2.1} />
         </button>
 
         <button
@@ -130,7 +130,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={onOpenAccount}
           title="Mi cuenta y ajustes"
           aria-label="Mi cuenta y ajustes"
-          className="h-9 w-9 xl:h-10 xl:w-10 overflow-hidden rounded-full ring-1 ring-fg/20 transition hover:scale-105 hover:ring-fg/60 cursor-pointer"
+          className="h-9 w-9 xl:h-10 xl:w-10 overflow-hidden rounded-full transition duration-150 hover:scale-105 cursor-pointer"
         >
           <ProfileAvatar index={profile.avatarIndex} size={40} round className="h-full w-full" />
         </button>

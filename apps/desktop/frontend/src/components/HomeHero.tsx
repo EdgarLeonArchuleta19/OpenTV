@@ -128,7 +128,7 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
   const hero = useMemo(() => (heroRaw ? peekLocalized(heroRaw) : null), [heroRaw, esTick]);
   // Lite mode: the hero keeps its text and buttons but skips the big artwork.
   const heroArt = useMemo(
-    () => (hero && !liteMode ? resizedImageUrl(hero.backdrop || hero.poster, 1600) : ''),
+    () => (hero && !liteMode ? resizedImageUrl(hero.backdrop || hero.poster, 1920) : ''),
     [hero, liteMode],
   );
   const heroTitleClass = useMemo(() => {
@@ -209,12 +209,13 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                   </p>
                 )}
 
-                {/* Hero Buttons: unified translucent glass capsules */}
+                {/* Exact Hero Buttons (`inicio.jpg`) */}
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => onPlayItem(hero)}
-                    className="flex h-[48px] items-center gap-2.5 rounded-full border border-white/[0.14] bg-white/[0.13] px-7 text-[16px] font-bold text-fg transition duration-150 hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-white/[0.21] active:scale-[0.97] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+                    style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
+                    className="flex h-[50px] items-center gap-2.5 rounded-[10px] px-7 text-[16.5px] font-bold transition duration-150 hover:-translate-y-0.5 hover:brightness-90 cursor-pointer"
                   >
                     <Play className="h-5 w-5 fill-current" />
                     <span>Reproducir</span>
@@ -223,7 +224,7 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenDetail(hero)}
-                    className="flex h-[48px] items-center gap-2.5 rounded-full border border-white/[0.14] bg-white/[0.13] px-6 text-[16px] font-bold text-fg transition duration-150 hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-white/[0.21] active:scale-[0.97] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+                    className="flex h-[50px] items-center gap-2.5 rounded-[10px] bg-white/[0.15] px-6 text-[16.5px] font-bold text-white backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 hover:bg-white/[0.25] light:bg-fg/[0.10] light:text-fg light:hover:bg-fg/[0.18] cursor-pointer"
                   >
                     <Info className="h-5 w-5" />
                     <span>Más información</span>
@@ -233,7 +234,7 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
                     type="button"
                     onClick={() => onToggleMyList(hero)}
                     title={heroInList ? 'Quitar de Mi lista' : 'Añadir a Mi lista'}
-                    className="flex h-[48px] w-[48px] items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.13] text-fg transition duration-150 hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-white/[0.21] active:scale-[0.97] light:border-fg/[0.14] light:bg-fg/[0.08] light:hover:bg-fg/[0.15] cursor-pointer"
+                    className="flex h-[50px] w-[50px] items-center justify-center rounded-full bg-white/[0.15] text-white backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 hover:bg-white/[0.25] light:bg-fg/[0.10] light:text-fg light:hover:bg-fg/[0.18] cursor-pointer"
                   >
                     {heroInList ? <Check className="h-5 w-5" /> : <BookmarkPlus className="h-5 w-5" />}
                   </button>
