@@ -38,7 +38,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -97,6 +96,7 @@ import com.techpoint.opentv.core.ranking.SourceRanker
 import com.techpoint.opentv.service.RustServiceBridge
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+import com.techpoint.opentv.ui.theme.V1Icons
 
 @Composable
 fun OpenTvImage(
@@ -588,7 +588,7 @@ fun HeroBanner(
                     onClick = { onDetails(item) },
                 )
                 OpenTvRoundIconButton(
-                    icon = if (inList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                    icon = if (inList) Icons.Rounded.Bookmark else V1Icons.MyListAdd,
                     contentDescription = if (inList) "En Mi lista" else "Agregar a Mi lista",
                     selected = inList,
                     onClick = { onToggleList(item) },

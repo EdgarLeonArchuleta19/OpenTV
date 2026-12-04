@@ -4,7 +4,6 @@ import com.techpoint.opentv.ui.components.formatDurationEs
 import com.techpoint.opentv.ui.components.genreEs
 import com.techpoint.opentv.ui.components.stableFocusRequester
 import com.techpoint.opentv.ui.components.TvCenteredRowScope
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,19 +21,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -74,7 +73,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.techpoint.opentv.core.model.Episode
@@ -95,6 +96,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+import com.techpoint.opentv.ui.theme.V1Icons
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 // v1 TV detail draws a 1920x1080 canvas; 1 v1 px = 0.5 dp here.
 private val TvBg: Color @Composable @ReadOnlyComposable get() = OpenTvColors.BgCanvas
@@ -108,8 +112,6 @@ private val TvSidePad = 60.dp
 private const val FOCUS_NONE = 0
 private const val FOCUS_RELATED = 1
 private const val FOCUS_EPISODES = 2
-private const val FOCUS_SEASON_BUTTON = 3
-private const val FOCUS_SEASON_MENU = 4
 
 /**
  * OpenTV v1 TV-mode detail ("ficha"): a static screen with the title art on the
@@ -151,10 +153,8 @@ internal fun DetailTvContent(
     val epFocus = remember { FocusRequester() }
     val relFocus = remember { FocusRequester() }
     val seasonFocus = remember { FocusRequester() }
-    val seasonMenuFocus = remember { FocusRequester() }
 
     var showRelated by remember(item.id) { mutableStateOf(false) }
-    var seasonMenuOpen by remember(item.id) { mutableStateOf(false) }
     var pendingFocus by remember { mutableIntStateOf(FOCUS_NONE) }
     var lastEpIndex by remember(item.id) { mutableIntStateOf(0) }
     var lastRelIndex by remember(item.id) { mutableIntStateOf(0) }
@@ -177,7 +177,7 @@ internal fun DetailTvContent(
         runCatching { epListState.scrollToItem(idx) }
     }
 
-    LaunchedEffect(pendingFocus, showRelated, seasonMenuOpen) {
+    LaunchedEffect(pendingFocus, showRelated) {
         val target = pendingFocus
         if (target == FOCUS_NONE) return@LaunchedEffect
         withFrameNanos { }
@@ -189,21 +189,13 @@ internal fun DetailTvContent(
                     runCatching { seasonFocus.requestFocus() }
                 }
             }
-            FOCUS_SEASON_BUTTON -> runCatching { seasonFocus.requestFocus() }
-            FOCUS_SEASON_MENU -> runCatching { seasonMenuFocus.requestFocus() }
         }
         pendingFocus = FOCUS_NONE
-    }
-
-    BackHandler(enabled = seasonMenuOpen) {
-        seasonMenuOpen = false
-        pendingFocus = FOCUS_SEASON_BUTTON
     }
 
     val swapToRelated: () -> Boolean = {
         if (related.isNotEmpty()) {
             showRelated = true
-            seasonMenuOpen = false
             pendingFocus = FOCUS_RELATED
             true
         } else false
@@ -268,24 +260,25 @@ internal fun DetailTvContent(
             )
         }
 
-        // Text block: x=60, width 440, bottom-anchored at y=228.
+        // Text block: x=60, width 440, bottom-anchored ~14dp higher so the title/info
+        // breathe before the episodes / "Quizás te guste" section.
         Box(
             contentAlignment = Alignment.BottomStart,
             modifier = Modifier
                 .offset(x = TvSidePad)
                 .width(440.dp)
-                .height(228.dp),
+                .height(214.dp),
         ) {
             TvInfoBlock(item = item, seasonsCount = detail.seasons.size)
         }
 
-        // Action bar at y=240, same order as PC (`DetailScreen.tsx`):
+        // Action bar at y=226, same order as PC (`DetailScreen.tsx`):
         // [▶ Reproducir] [☰ Fuentes] | [♡] [🔖]  (no Descargar on TV).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
-                .offset(x = TvSidePad, y = 240.dp)
+                .offset(x = TvSidePad, y = 226.dp)
                 .height(46.dp),
         ) {
             if (hasSourcePlugins) {
@@ -328,7 +321,7 @@ internal fun DetailTvContent(
                 onClick = onToggleFavorite,
             )
             TvGlassButton(
-                icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                icon = if (inMyList) Icons.Rounded.Bookmark else V1Icons.MyListAdd,
                 contentDescription = if (inMyList) "Quitar de Mi lista" else "Añadir a Mi lista",
                 active = inMyList,
                 onClick = onToggleMyList,
@@ -365,41 +358,12 @@ internal fun DetailTvContent(
                             fontWeight = FontWeight.Bold,
                             color = OpenTvColors.Content,
                         )
-                        if (seasonMenuOpen) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(end = TvSidePad),
-                            ) {
-                                items(detail.seasons, key = { it }) { season ->
-                                    TvSeasonButton(
-                                        text = "Temporada $season",
-                                        selected = season == selectedSeason,
-                                        showArrow = false,
-                                        onClick = {
-                                            onSelectSeason(season)
-                                            seasonMenuOpen = false
-                                            pendingFocus = FOCUS_SEASON_BUTTON
-                                        },
-                                        modifier = if (season == selectedSeason) {
-                                            Modifier.focusRequester(seasonMenuFocus)
-                                        } else Modifier,
-                                    )
-                                }
-                            }
-                        } else {
-                            TvSeasonButton(
-                                text = "Temporada $selectedSeason",
-                                selected = false,
-                                showArrow = true,
-                                onClick = {
-                                    if (detail.seasons.size > 1) {
-                                        seasonMenuOpen = true
-                                        pendingFocus = FOCUS_SEASON_MENU
-                                    }
-                                },
-                                modifier = Modifier.focusRequester(seasonFocus),
-                            )
-                        }
+                        TvSeasonSelect(
+                            seasons = detail.seasons,
+                            selectedSeason = selectedSeason,
+                            buttonFocus = seasonFocus,
+                            onSelect = onSelectSeason,
+                        )
                     }
 
                     if (seasonEpisodes.isEmpty() && loadingMeta) {
@@ -745,6 +709,12 @@ private fun TvSeasonButton(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .height(34.dp)
+            // White focused element grows a little over its neighbours.
+            .graphicsLayer {
+                val sc = if (focused) 1.06f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
             .clip(TvSeasonShape)
             .background(if (focused) OpenTvColors.Content else TvPillFill)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -767,7 +737,146 @@ private fun TvSeasonButton(
     }
 }
 
-/** Episode card: 16:9 thumbnail with white 2dp frame on focus (no scaling); long press picks a source. */
+/**
+ * Season selector: the button opens a real dropdown anchored under it (like PC's `<select>`),
+ * not a horizontal strip of cards. Focus enters on the current season, D-pad moves, OK picks
+ * and Back closes returning the focus to the button.
+ */
+@Composable
+private fun TvSeasonSelect(
+    seasons: List<Int>,
+    selectedSeason: Int,
+    buttonFocus: FocusRequester,
+    onSelect: (Int) -> Unit,
+) {
+    val density = LocalDensity.current
+    var open by remember { mutableStateOf(false) }
+    // 1 = the popup just closed: give the focus back to the season button.
+    var restore by remember { mutableIntStateOf(0) }
+    val canOpen = seasons.size > 1
+
+    LaunchedEffect(open) {
+        if (!open && restore == 1) {
+            restore = 0
+            buttonFocus.focusSoon()
+        }
+    }
+
+    Box {
+        TvSeasonButton(
+            text = "Temporada $selectedSeason",
+            selected = false,
+            showArrow = canOpen,
+            onClick = { if (canOpen) open = true },
+            modifier = Modifier.focusRequester(buttonFocus),
+        )
+        if (open) {
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = IntOffset(0, with(density) { 42.dp.roundToPx() }),
+                onDismissRequest = {
+                    restore = 1
+                    open = false
+                },
+                properties = PopupProperties(focusable = true),
+            ) {
+                TvSeasonMenu(
+                    seasons = seasons,
+                    selectedSeason = selectedSeason,
+                    onPick = { season ->
+                        restore = 1
+                        open = false
+                        if (season != selectedSeason) onSelect(season)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Waits for the node to be attached (a few frames at most) and focuses it. */
+private suspend fun FocusRequester.focusSoon(frames: Int = 4) {
+    repeat(frames) {
+        withFrameNanos { }
+        val result: Any? = runCatching { requestFocus() }.getOrNull()
+        if (result != null && result != false) return
+    }
+}
+
+/** Dropdown list of seasons: white focused row, check on the current one. */
+@Composable
+private fun TvSeasonMenu(
+    seasons: List<Int>,
+    selectedSeason: Int,
+    onPick: (Int) -> Unit,
+) {
+    val selectedIdx = remember(seasons, selectedSeason) {
+        seasons.indexOf(selectedSeason).coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selectedIdx - 2).coerceAtLeast(0))
+    val selectedFocus = remember { FocusRequester() }
+    val shape = RoundedCornerShape(12.dp)
+    LaunchedEffect(Unit) { selectedFocus.focusSoon() }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .width(200.dp)
+            .heightIn(max = 280.dp)
+            .clip(shape)
+            .background(if (OpenTvColors.isLight) OpenTvColors.Sheet else Color(0xFF1B1B20))
+            .border(1.dp, OpenTvColors.GlassBorderStrong, shape)
+            .padding(4.dp),
+    ) {
+        itemsIndexed(seasons, key = { _, season -> season }) { idx, season ->
+            val selected = idx == selectedIdx
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .graphicsLayer {
+                        val sc = if (focused) 1.03f else 1f
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (focused) OpenTvColors.Content else Color.Transparent)
+                    .stableFocusRequester(selected, selectedFocus)
+                    .clickable(interactionSource = interaction, indication = null) { onPick(season) }
+                    .padding(horizontal = 10.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = when {
+                        focused -> OpenTvColors.OnContent
+                        selected -> LocalOpenTvUi.current.accent.color
+                        else -> Color.Transparent
+                    },
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Temporada $season",
+                    color = when {
+                        focused -> OpenTvColors.OnContent
+                        selected -> OpenTvColors.Content
+                        else -> OpenTvColors.TextSecondary
+                    },
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** Episode card: PC-like rounded card with a white 2dp frame on focus; long press picks a source. */
 @Composable
 private fun TvEpisodeCard(
     episode: Episode,
@@ -785,6 +894,7 @@ private fun TvEpisodeCard(
     }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val cardShape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
             .width(200.dp)
@@ -793,6 +903,13 @@ private fun TvEpisodeCard(
                 scaleX = sc
                 scaleY = sc
             }
+            .clip(cardShape)
+            .background(OpenTvColors.fg(if (focused) 0.10f else 0.04f))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else OpenTvColors.fg(0.08f),
+                shape = cardShape,
+            )
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -804,7 +921,6 @@ private fun TvEpisodeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(TvThumbShape)
                 .background(OpenTvColors.Ink800),
         ) {
             EpisodeThumb(
@@ -832,22 +948,27 @@ private fun TvEpisodeCard(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "${episode.number}. ${episode.displayTitle}",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.851f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (episode.runtimeMin > 0) {
+        // PC-like info block inside the card.
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
             Text(
-                text = "${episode.runtimeMin} min",
-                fontSize = 10.5.sp,
-                color = OpenTvColors.fg(0.55f),
-                maxLines = 1,
+                text = "${episode.number}. ${episode.displayTitle}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (focused) OpenTvColors.Content else OpenTvColors.fg(0.851f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (episode.runtimeMin > 0) {
+                Text(
+                    text = "${episode.runtimeMin} min",
+                    fontSize = 10.5.sp,
+                    color = OpenTvColors.fg(0.55f),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -875,7 +996,11 @@ private fun TvLiteEpisodeCard(
             }
             .clip(TvThumbShape)
             .background(if (focused) OpenTvColors.fg(0.14f) else OpenTvColors.fg(0.051f))
-            .border(1.dp, OpenTvColors.fg(0.09f), TvThumbShape)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else OpenTvColors.fg(0.09f),
+                shape = TvThumbShape,
+            )
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -921,7 +1046,7 @@ private fun TvLiteEpisodeCard(
     }
 }
 
-/** Related poster: 2:3 art with a white 2dp frame on focus, never scaled (the row would clip it). */
+/** Related poster: 2:3 art with a white 2dp frame on focus and a subtle focus scale. */
 @Composable
 private fun TvRelatedPoster(
     item: MediaItem,
@@ -942,6 +1067,11 @@ private fun TvRelatedPoster(
             }
             .clip(shape)
             .background(OpenTvColors.CardSurface)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else OpenTvColors.fg(0.059f),
+                shape = shape,
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         OpenTvImage(

@@ -524,7 +524,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 type="button"
                 onClick={onOpenPlugins}
                 style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-                className="h-10 rounded-xl px-4 text-[13.5px] font-bold transition hover:brightness-90 cursor-pointer"
+                className="h-10 rounded-xl px-4 text-[13.5px] font-bold transition duration-150 hover:-translate-y-0.5 hover:brightness-90 cursor-pointer"
               >
                 Ir a Fuentes
               </button>
@@ -536,7 +536,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     type="button"
                     onClick={() => triggerPlay(defaultEpisode, false)}
                     style={{ backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' }}
-                    className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-[10px] pr-6 pl-6 text-[15px] font-bold transition duration-150 hover:brightness-90 cursor-pointer"
+                    className="relative flex h-[48px] items-center gap-2.5 overflow-hidden rounded-[10px] pr-6 pl-6 text-[15px] font-bold transition duration-150 hover:-translate-y-0.5 hover:brightness-90 cursor-pointer"
                   >
                   <Play className="h-5 w-5 fill-current" />
                   <span>
@@ -565,7 +565,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               <button
                 type="button"
                 onClick={() => triggerPlay(defaultEpisode, true)}
-                className="flex h-[48px] items-center gap-2.5 rounded-[10px] bg-white/[0.15] px-5 text-[14.5px] font-semibold text-fg backdrop-blur-[8px] transition duration-150 hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18] cursor-pointer"
+                className="flex h-[48px] items-center gap-2.5 rounded-[10px] bg-white/[0.15] px-5 text-[14.5px] font-semibold text-fg backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18] cursor-pointer"
               >
                 <ListFilter className="h-4 w-4" />
                 <span>Cambiar fuentes</span>
@@ -581,7 +581,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             type="button"
             onClick={() => onToggleFavorite(item)}
             title={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-            className={`flex h-[48px] w-[48px] items-center justify-center rounded-full backdrop-blur-[8px] transition duration-150 cursor-pointer ${
+            className={`flex h-[48px] w-[48px] items-center justify-center rounded-full backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 cursor-pointer ${
               isFavorite
                 ? 'bg-white/[0.28] text-fg light:bg-fg/[0.20]'
                 : 'bg-white/[0.15] text-fg hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18]'
@@ -595,7 +595,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             type="button"
             onClick={() => onToggleMyList(item)}
             title={inMyList ? 'Quitar de Mi lista' : 'Añadir a Mi lista'}
-            className={`flex h-[48px] w-[48px] items-center justify-center rounded-full backdrop-blur-[8px] transition duration-150 cursor-pointer ${
+            className={`flex h-[48px] w-[48px] items-center justify-center rounded-full backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 cursor-pointer ${
               inMyList
                 ? 'bg-white/[0.28] text-fg light:bg-fg/[0.20]'
                 : 'bg-white/[0.15] text-fg hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18]'
@@ -610,7 +610,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               type="button"
               onClick={() => void triggerDownload(defaultEpisode)}
               title="Descargar para ver sin conexión"
-              className="flex h-[48px] w-[48px] items-center justify-center rounded-full bg-white/[0.15] text-fg backdrop-blur-[8px] transition duration-150 hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18] cursor-pointer"
+              className="flex h-[48px] w-[48px] items-center justify-center rounded-full bg-white/[0.15] text-fg backdrop-blur-[8px] transition duration-150 hover:-translate-y-0.5 hover:bg-white/[0.25] light:bg-fg/[0.10] light:hover:bg-fg/[0.18] cursor-pointer"
             >
               <Download className="h-5 w-5" />
             </button>

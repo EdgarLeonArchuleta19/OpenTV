@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -103,6 +102,7 @@ import com.techpoint.opentv.core.model.continueWatchingRow
 import com.techpoint.opentv.service.RustServiceBridge
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+import com.techpoint.opentv.ui.theme.V1Icons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -553,12 +553,13 @@ fun TvPosterCard(
                 )
             }
         }
+        // White frame marks the focused card (v1 selection ring).
         Box(
             Modifier
                 .fillMaxSize()
                 .border(
-                    width = 1.dp,
-                    color = OpenTvColors.fg(0.059f),
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) Color.White else OpenTvColors.fg(0.059f),
                     shape = shape,
                 ),
         )
@@ -655,7 +656,7 @@ private fun TvContinueCard(
         Box(
             Modifier
                 .fillMaxSize()
-                .border(if (focused) 2.dp else 1.dp, if (focused) ui.accent.color else OpenTvColors.fg(0.059f), shape),
+                .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else OpenTvColors.fg(0.059f), shape),
         )
     }
 }
@@ -785,7 +786,8 @@ private fun TvHero(
                 TvHeroButton("Reproducir", Icons.Rounded.PlayArrow, primary = true, onClick = { onPlay(item) }, modifier = upMod.focusRequester(playFocus))
                 TvHeroButton("Más información", Icons.Rounded.Info, primary = false, onClick = { onDetails(item) }, modifier = upMod)
                 TvHeroRoundButton(
-                    icon = if (inList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                    // Same centred-plus bookmark as the detail preview, like PC's `BookmarkPlus`.
+                    icon = if (inList) Icons.Rounded.Bookmark else V1Icons.MyListAdd,
                     description = if (inList) "En Mi lista" else "Agregar a Mi lista",
                     onClick = { onToggleList(item) },
                     modifier = upMod,

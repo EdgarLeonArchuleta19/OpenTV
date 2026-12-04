@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -87,6 +86,7 @@ import com.techpoint.opentv.ui.components.PosterCard
 import com.techpoint.opentv.ui.components.SourcePickerDialog
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
+import com.techpoint.opentv.ui.theme.V1Icons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import androidx.compose.material.icons.rounded.Favorite
@@ -538,7 +538,7 @@ fun DetailScreen(
                             }
                             item {
                                 OpenTvRoundIconButton(
-                                    icon = if (inMyList) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                                    icon = if (inMyList) Icons.Rounded.Bookmark else V1Icons.MyListAdd,
                                     contentDescription = if (inMyList) "En Mi lista" else "Agregar a Mi lista",
                                     selected = inMyList,
                                     onClick = { onToggleMyList(item) },

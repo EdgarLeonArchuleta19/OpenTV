@@ -71,5 +71,8 @@ object V1Icons {
         line("anime", "M12 3l2.4 5.6 6.1.6-4.6 4 1.4 6-5.3-3.2L6.7 19.2l1.4-6-4.6-4 6.1-.6z")
     }
     val Search: ImageVector by lazy { line("search", circle(11f, 11f, 7f), "m20 20-3.5-3.5") }
-    val MyList: ImageVector by lazy { line("mylist", "M6 3.5h12v17l-6-4-6 4z", "M12 7.5v5M9.5 10h5") }
+    /** Plain bookmark: the top bar opens "Mi lista" (no plus, like PC's `Bookmark`). */
+    val MyList: ImageVector by lazy { line("mylist", "M6 3.5h12v17l-6-4-6 4z") }
+    /** Bookmark with the plus centred inside it (hero / detail "Agregar a Mi lista"). */
+    val MyListAdd: ImageVector by lazy { line("mylist-add", "M6 3.5h12v17l-6-4-6 4z", "M12 7.5v5M9.5 10h5") }
 }
