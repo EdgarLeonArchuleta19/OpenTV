@@ -99,16 +99,28 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
     }, 180);
   }, []);
 
-  // Rotate hero every 9 seconds (exact `HERO_INTERVAL_MS = 9000`), pausing on hover or deep scroll
+  const [pageVisible, setPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+
   useEffect(() => {
-    if (heroItems.length <= 1) return;
+    if (typeof document === 'undefined') return;
+    const onVis = () => setPageVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  // Rotate hero every 9 seconds (exact `HERO_INTERVAL_MS = 9000`), pausing when hidden, hovered, or deeply scrolled
+  useEffect(() => {
+    if (!pageVisible || heroItems.length <= 1) return;
     const t = setInterval(() => {
+      if (document.hidden) return;
       if (Date.now() - heroHoverAtRef.current < 5000) return;
       if (scrollRef.current && scrollRef.current.scrollTop > 350) return;
       switchHero((heroIdx + 1) % heroItems.length);
     }, HERO_INTERVAL_MS);
     return () => clearInterval(t);
-  }, [heroIdx, heroItems.length, switchHero]);
+  }, [pageVisible, heroIdx, heroItems.length, switchHero]);
 
   // Spanish title/synopsis for the hero slides (TMDB, cached); re-render as each one arrives.
   const [esTick, setEsTick] = useState(0);
@@ -158,6 +170,7 @@ const HomeHeroView: React.FC<HomeHeroProps> = ({
               alt=""
               fetchPriority="high"
               decoding="async"
+              style={!liteMode && !pageVisible ? { animationPlayState: 'paused' } : undefined}
               className={`absolute inset-0 h-full w-full object-cover object-[center_20%] transition-opacity duration-700 ${
                 liteMode ? '' : 'ot-kenburns'
               }`}

@@ -21,13 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerOff
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -78,13 +77,15 @@ import com.techpoint.opentv.core.model.InstalledPlugin
 import com.techpoint.opentv.core.model.M3uPlaylist
 import com.techpoint.opentv.core.model.SourcePrefs
 import com.techpoint.opentv.ui.components.OpenTvRoundIconButton
+import com.techpoint.opentv.ui.components.rememberFocus
 import com.techpoint.opentv.ui.settings.RequestFocusOnStart
 import com.techpoint.opentv.ui.settings.SetButton
 import com.techpoint.opentv.ui.settings.SetColors
 import com.techpoint.opentv.ui.settings.SetPanelTitle
-import com.techpoint.opentv.ui.settings.SetSegButton
 import com.techpoint.opentv.ui.settings.SetSubTabs
 import com.techpoint.opentv.ui.settings.SetTextField
+import com.techpoint.opentv.ui.settings.outerRing
+import com.techpoint.opentv.ui.settings.setBoost
 import com.techpoint.opentv.ui.settings.tsp
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
@@ -235,6 +236,7 @@ fun PluginsPanel(
 
     var tab by remember { mutableStateOf("mine") } // "mine" | "community"
     var catFilter by remember { mutableStateOf("all") }
+    var catModalOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var installDialogOpen by remember { mutableStateOf(false) }
     var pendingConfirmUrl by remember { mutableStateOf<String?>(null) }
@@ -395,7 +397,6 @@ fun PluginsPanel(
     val userVod = remember(userPlugins) { userPlugins.filterNot { PluginCatalogs.isLiveTvPlugin(it) } }
     val userLive = remember(userPlugins) { userPlugins.filter { PluginCatalogs.isLiveTvPlugin(it) } }
     val lists = remember(m3uPlaylists) { m3uPlaylists.distinctBy { it.url } }
-    val hasSourcePlugin = plugins.any { !it.disabled && (it.hasStream || it.kind == "kino-js") }
 
     var remoteCommunity by remember { mutableStateOf(PluginCatalogs.cachedCommunityOrDefault()) }
     LaunchedEffect(Unit) {
@@ -453,13 +454,13 @@ fun PluginsPanel(
             }
         }
     }
-    val isFiltering = query.isNotBlank() || catFilter != "all"
-    // Hide chips that would always show an empty list on this device (e.g. TV-only catalog).
+    // Hide categories that would always show an empty list on this device (e.g. TV-only catalog).
     val chipCategories = remember(catalog) {
         PluginCatalogs.PluginCategories.filter { (id, _) ->
             id == "all" || catalog.any { if (id == "recomendados") isRecommended(it) else it.category == id }
         }
     }
+    val activeCatLabel = chipCategories.firstOrNull { it.first == catFilter }?.second ?: "Todas"
 
     fun isInstalled(item: CommunityPlugin): Boolean =
         if (item.kind == "m3u") {
@@ -551,12 +552,7 @@ fun PluginsPanel(
 
         if (tab == "mine") {
             // "Mis plugins", split into "Películas y series" / "TV en vivo".
-            fullItem("h_user") {
-                SectionHead(
-                    title = "Mis fuentes",
-                    warn = if (!hasSourcePlugin) "Sin fuentes de video no se puede reproducir" else null,
-                )
-            }
+            fullItem("h_user") { SectionHead("Mis fuentes") }
             fullItem("h_user_vod") { SubHead("Películas y series") }
             if (userVod.isEmpty()) {
                 fullItem("e_user_vod") { EmptyText("Sin fuentes de películas y series.") }
@@ -658,32 +654,24 @@ fun PluginsPanel(
             }
         } else {
             fullItem("tools") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     SetTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "Buscar fuentes",
-                        modifier = Modifier.widthIn(max = 360.dp),
+                        placeholder = "Buscar en la comunidad…",
+                        modifier = Modifier.weight(1f),
                         leading = {
                             Icon(Icons.Rounded.Search, null, tint = SetColors.Text50, modifier = Modifier.size(13.dp))
                         },
                     )
-                    com.techpoint.opentv.ui.components.TvCenteredRowScope {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        items(chipCategories, key = { it.first }) { (id, label) ->
-                            SetSegButton(label = label, selected = catFilter == id, onClick = { catFilter = id }, pill = true)
-                        }
-                    }
-                    }
-                }
-            }
-            if (isFiltering) {
-                fullItem("count") {
-                    val n = filtered.size
-                    Text(
-                        text = if (n == 0) "" else if (n == 1) "1 fuente" else "$n fuentes",
-                        color = SetColors.Text42,
-                        fontSize = tsp(9f),
+                    CategorySelectButton(
+                        label = activeCatLabel,
+                        onClick = { catModalOpen = true },
+                        modifier = Modifier.widthIn(min = 140.dp, max = 230.dp),
                     )
                 }
             }
@@ -691,12 +679,63 @@ fun PluginsPanel(
                 fullItem("none") { EmptyText("No hay fuentes con esa búsqueda.") }
             }
             groups.forEach { g ->
-                fullItem("cs_" + g.id) { SectionHead(g.title, g.sub) }
+                fullItem("cs_" + g.id) { SectionHead(g.title) }
                 g.subs.forEach { sub ->
                     if (sub.title.isNotBlank()) {
                         fullItem("cs_" + g.id + "_" + sub.id) { SubHead(sub.title) }
                     }
                     items(sub.items, key = { "c_" + g.id + "_" + it.id }) { item -> CommunityCard(item) }
+                }
+            }
+        }
+    }
+
+    if (catModalOpen) {
+        PlModal(
+            title = "Categoría",
+            subtitle = "",
+            onDismiss = { catModalOpen = false },
+            footer = { SetButton("Cerrar", onClick = { catModalOpen = false }) },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                chipCategories.forEach { (id, label) ->
+                    val active = catFilter == id
+                    val interaction = remember { MutableInteractionSource() }
+                    val focused by interaction.collectIsFocusedAsState()
+                    val shape = RoundedCornerShape(8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .outerRing(focused, RoundedCornerShape(10.5.dp))
+                            .clip(shape)
+                            .background(if (active) OpenTvColors.fg(0.09f) else Color.Transparent)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                catFilter = id
+                                catModalOpen = false
+                            }
+                            .rememberFocus()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) SetColors.Text else SetColors.Text70,
+                            fontSize = tsp(10.5f),
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (active) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = SetColors.Text,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -806,30 +845,70 @@ private fun LazyGridScope.fullItem(key: String, content: @Composable () -> Unit)
 }
 
 @Composable
-private fun SectionHead(title: String, sub: String = "", warn: String? = null) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.padding(top = 10.dp, bottom = 1.dp),
+private fun CategorySelectButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val inner = RoundedCornerShape(7.dp)
+    Box(
+        modifier = modifier
+            .outerRing(focused, RoundedCornerShape(9.5.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .rememberFocus(),
     ) {
-        Text(title, color = SetColors.Text, fontSize = tsp(12f), fontWeight = FontWeight.Bold)
-        if (sub.isNotBlank()) Text(sub, color = SetColors.Text42, fontSize = tsp(8f))
-        if (!warn.isNullOrBlank()) {
-            Text(warn, color = SetColors.Warn, fontSize = tsp(8.5f), fontWeight = FontWeight.SemiBold)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(29.dp * setBoost())
+                .clip(inner)
+                .background(if (focused) SetColors.MenuBorder else SetColors.TabTrack)
+                .border(0.5.dp, OpenTvColors.fg(0.12f), inner)
+                .padding(horizontal = 10.dp),
+        ) {
+            Text(
+                text = "Categoría",
+                color = SetColors.Text42,
+                fontSize = tsp(9f),
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                color = SetColors.Text,
+                fontSize = tsp(10f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = SetColors.Text50,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
 
-/** Category sub-heading inside a Comunidad section (lighter than [SectionHead]). */
 @Composable
-private fun SubHead(title: String) {
+private fun SectionHead(title: String) {
     Text(
         text = title,
-        color = SetColors.Text55,
-        fontSize = tsp(9f),
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 4.dp),
+        color = SetColors.Text,
+        fontSize = tsp(12f),
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 10.dp, bottom = 1.dp),
     )
 }
+
+/** Category sub-heading, styled identically to [SectionHead]. */
+@Composable
+private fun SubHead(title: String) = SectionHead(title)
 
 @Composable
 private fun EmptyText(text: String) {

@@ -48,8 +48,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   const [clock, setClock] = useState(() => formatClock());
 
   useEffect(() => {
-    const t = setInterval(() => setClock(formatClock()), 15_000);
-    return () => clearInterval(t);
+    const syncClock = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setClock(formatClock());
+    };
+    const t = setInterval(syncClock, 15_000);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
   }, []);
 
   const tabs = profile.kids ? DESKTOP_TABS.filter((t) => t.id === 'kids') : DESKTOP_TABS;

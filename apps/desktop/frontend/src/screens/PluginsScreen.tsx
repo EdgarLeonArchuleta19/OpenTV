@@ -105,7 +105,6 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
   const userPlugins = useMemo(() => plugins.filter((p) => !p.builtin), [plugins]);
   const userVod = useMemo(() => userPlugins.filter((p) => !isLiveTvPlugin(p)), [userPlugins]);
   const userLive = useMemo(() => userPlugins.filter(isLiveTvPlugin), [userPlugins]);
-  const hasSourcePlugin = plugins.some((p) => !p.disabled && (p.hasStream || p.kind === 'kino-js'));
 
   const installedBases = useMemo(() => new Set(plugins.map((p) => stremioBaseFromUrl(p.url))), [plugins]);
   const installedM3uUrls = useMemo(() => new Set(m3uPlaylists.map((m) => m.url.toLowerCase())), [m3uPlaylists]);
@@ -480,10 +479,10 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
     </div>
   );
 
-  // One sub-group ("Películas y series" / "TV en vivo"): uppercase label, card grid or a one-line empty state.
+  // One sub-group ("Películas y series" / "TV en vivo"): uniform section heading, card grid or a one-line empty state.
   const renderGroup = (title: string, cards: React.ReactNode[], empty: string) => (
     <div className="space-y-3">
-      <div className="text-[12.5px] font-bold tracking-[0.1em] text-fg/45 light:text-muted uppercase">{title}</div>
+      <h3 className="px-1 text-[17px] font-bold text-[#eceae6] light:text-fg">{title}</h3>
       {cards.length > 0 ? (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">{cards}</div>
       ) : (
@@ -552,14 +551,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
         {tab === 'mine' ? (
           <div className="space-y-9">
             <section className="space-y-4">
-              <div className="flex items-baseline justify-between gap-3 px-1">
-                <h3 className="text-[17px] font-bold text-[#eceae6] light:text-fg">Mis fuentes</h3>
-                {!hasSourcePlugin && (
-                  <span className="truncate text-[12.5px] font-semibold text-[#e5b26b] light:text-[#9a5b0a]">
-                    Sin fuentes de video no se puede reproducir
-                  </span>
-                )}
-              </div>
+              <h3 className="px-1 text-[17px] font-bold text-[#eceae6] light:text-fg">Mis fuentes</h3>
               {renderGroup('Películas y series', userVod.map(renderInstalledCard), 'Sin fuentes de películas y series.')}
               {renderGroup(
                 'TV en vivo',
@@ -596,10 +588,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
 
             {recommendedCommunity.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-baseline justify-between px-1">
-                  <h3 className="text-[17px] font-bold text-[#eceae6] light:text-fg">Recomendados para PC</h3>
-                  <span className="text-[12.5px] text-[#eceae6]/42 light:text-muted">Verificados en español</span>
-                </div>
+                <h3 className="px-1 text-[17px] font-bold text-[#eceae6] light:text-fg">Recomendados para PC</h3>
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
                   {recommendedCommunity.map(renderCommunityCard)}
                 </div>
@@ -608,12 +597,7 @@ export const PluginsScreen: React.FC<PluginsScreenProps> = ({
 
             {communitySections.map((s) => (
               <section key={s.id} className="space-y-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="text-[12.5px] font-bold tracking-[0.1em] text-fg/45 light:text-muted uppercase">{s.title}</div>
-                  <span className="truncate text-[12.5px] text-[#eceae6]/42 light:text-muted">
-                    {s.hint} · {s.items.length}
-                  </span>
-                </div>
+                <h3 className="px-1 text-[17px] font-bold text-[#eceae6] light:text-fg">{s.title}</h3>
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
                   {s.items.map(renderCommunityCard)}
                 </div>
