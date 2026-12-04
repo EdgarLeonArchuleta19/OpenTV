@@ -70,11 +70,10 @@ fun ForceUpdateOverlay(
     latestVersion: String,
     releaseNotes: String,
     onRecheck: suspend () -> Unit,
+    /** Optional updates (opened from Ajustes) can be closed; the mandatory gate passes null. */
+    onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Hard block: Back key cannot dismiss the mandatory update gate.
-    BackHandler(enabled = true) { /* blocked until upgraded */ }
-
     val ui = LocalOpenTvUi.current
     val scope = rememberCoroutineScope()
     val primaryFocus = remember { FocusRequester() }
@@ -84,6 +83,11 @@ fun ForceUpdateOverlay(
     var total by remember { mutableLongStateOf(0L) }
     var progressPct by remember { mutableIntStateOf(0) }
     var errorMsg by remember { mutableStateOf("") }
+
+    // Hard block: Back cannot dismiss the mandatory gate; optional updates close while idle.
+    BackHandler(enabled = true) {
+        if (onDismiss != null && phase != "downloading" && phase != "installing") onDismiss()
+    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -259,7 +263,11 @@ fun ForceUpdateOverlay(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Actualiza OpenTV para continuar con las últimas mejoras.",
+                text = if (onDismiss != null) {
+                    "Instala la nueva versión para disfrutar de las últimas mejoras."
+                } else {
+                    "Actualiza OpenTV para continuar con las últimas mejoras."
+                },
                 color = OpenTvColors.TextSecondary,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -354,6 +362,15 @@ fun ForceUpdateOverlay(
                         onClick = { scope.launch { onRecheck() } },
                     )
                 }
+            }
+
+            if (onDismiss != null && phase != "downloading" && phase != "installing") {
+                Spacer(Modifier.height(8.dp))
+                OpenTvGlassButton(
+                    text = "Ahora no",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

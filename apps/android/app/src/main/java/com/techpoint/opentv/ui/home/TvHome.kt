@@ -52,7 +52,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -103,7 +105,9 @@ import com.techpoint.opentv.service.RustServiceBridge
 import com.techpoint.opentv.ui.theme.LocalOpenTvUi
 import com.techpoint.opentv.ui.theme.OpenTvColors
 import com.techpoint.opentv.ui.theme.V1Icons
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -184,7 +188,12 @@ fun TvHomeCatalog(
     val isScrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140 }
     }
-    LaunchedEffect(isScrolled) { onScrolledChanged(isScrolled) }
+    // Read the scroll flag inside a coroutine (not during composition) so scrolling only
+    // recomposes the top bar, not the whole catalog.
+    val onScrolledChangedState by rememberUpdatedState(onScrolledChanged)
+    LaunchedEffect(Unit) {
+        snapshotFlow { isScrolled }.collect { onScrolledChangedState(it) }
+    }
 
     LaunchedEffect(tab, plugins) { catalogs.ensureLoaded(tab.id, plugins) }
     val hasContent = rows.isNotEmpty() || section.isEmptyAndIdle
@@ -200,11 +209,16 @@ fun TvHomeCatalog(
     }
 
     // v1: rotate every 9 s; paused while focus sits on the hero or the page is scrolled.
-    LaunchedEffect(heroItems, heroFocused, isScrolled) {
-        if (heroItems.size <= 1 || heroFocused || isScrolled) return@LaunchedEffect
-        while (true) {
-            delay(9_000L)
-            heroIndex = (heroIndex + 1) % heroItems.size
+    // Pauses/resumes are observed inside the coroutine, so focusing the hero no longer
+    // recomposes the whole catalog.
+    LaunchedEffect(heroItems) {
+        if (heroItems.size <= 1) return@LaunchedEffect
+        snapshotFlow { heroFocused || isScrolled }.collectLatest { paused ->
+            if (paused) return@collectLatest
+            while (true) {
+                delay(9_000L)
+                heroIndex = (heroIndex + 1) % heroItems.size
+            }
         }
     }
 
@@ -242,8 +256,11 @@ fun TvHomeCatalog(
         // Target row top = (540 - (header + poster)) / 2 = 162dp from the screen top.
         -((162.dp - listTopPad).roundToPx())
     }
+    // Moving quickly between rows must not stack scroll animations: cancel the previous one.
+    var rowScrollJob by remember { mutableStateOf<Job?>(null) }
     fun focusRowAt(index: Int) {
-        scope.launch {
+        rowScrollJob?.cancel()
+        rowScrollJob = scope.launch {
             if (index == 0) listState.animateScrollToItem(0)
             else listState.animateScrollToItem(index, rowCenterOffsetPx)
         }
@@ -471,12 +488,6 @@ fun TvPosterCard(
         LaunchedEffect(Unit) { delay(60L); runCatching { fr.requestFocus() } }
     }
     val rowMemory = LocalRowFocusMemory.current
-    LaunchedEffect(focused) {
-        if (focused) {
-            rowMemory?.last = fr
-            onFocused()
-        }
-    }
     if (rowMemory != null) {
         DisposableEffect(rowMemory, fr) { onDispose { if (rowMemory.last === fr) rowMemory.last = null } }
     }
@@ -491,6 +502,13 @@ fun TvPosterCard(
                 scaleY = s
             }
             .focusRequester(fr)
+            .onFocusChanged {
+                // Register without launching a coroutine per focus change.
+                if (it.isFocused) {
+                    rowMemory?.last = fr
+                    onFocused()
+                }
+            }
             .clip(shape)
             .background(OpenTvColors.CardSurface)
             .rememberFocus()
@@ -583,12 +601,6 @@ private fun TvContinueCard(
         LaunchedEffect(Unit) { delay(60L); runCatching { fr.requestFocus() } }
     }
     val rowMemory = LocalRowFocusMemory.current
-    LaunchedEffect(focused) {
-        if (focused) {
-            rowMemory?.last = fr
-            onFocused()
-        }
-    }
     if (rowMemory != null) {
         DisposableEffect(rowMemory, fr) { onDispose { if (rowMemory.last === fr) rowMemory.last = null } }
     }
@@ -603,6 +615,13 @@ private fun TvContinueCard(
                 scaleY = s
             }
             .focusRequester(fr)
+            .onFocusChanged {
+                // Register without launching a coroutine per focus change.
+                if (it.isFocused) {
+                    rowMemory?.last = fr
+                    onFocused()
+                }
+            }
             .clip(shape)
             .background(OpenTvColors.CardSurface)
             .rememberFocus()

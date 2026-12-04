@@ -40,6 +40,7 @@ import { clearCatalogCache } from '../services/stremio';
 import { clearLiveTvCache } from '../services/liveTv';
 import { clearLocalizeCache } from '../services/localize';
 import { OpenTvLogo, PosterCard } from '../components/CommonComponents';
+import { ForceUpdateGate } from '../components/ForceUpdateGate';
 import { ProfileAvatar } from '../components/Avatars';
 import { PluginsScreen } from './PluginsScreen';
 import { SUBTITLE_PRESETS, SUBTITLE_SIZES, subtitlePresetOf, subtitleSizeIndex, subtitleTextStyle } from '../services/subtitleStyle';
@@ -163,6 +164,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [scanningLocal, setScanningLocal] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateStatus>({ state: 'idle', version: getAppVersion() });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [runningDiag, setRunningDiag] = useState(false);
   const [diagRows, setDiagRows] = useState<Array<{ label: string; value: string; ok: boolean }> | null>(null);
   const [clearHistoryConfirmOpen, setClearHistoryConfirmOpen] = useState(false);
@@ -443,7 +445,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setUpdateInfo(st);
     setCheckingUpdate(false);
     if (st.state === 'up-to-date') onToast('Ya tienes la versión más reciente');
-    else if (st.state === 'available') onToast(`Nueva versión obligatoria disponible: v${st.available}`);
+    else if (st.state === 'available') onToast(`Nueva versión disponible: v${st.available}`);
     else if (st.error) onToast(st.error);
   };
 
@@ -1359,15 +1361,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     {(updateInfo.state === 'available' || updateInfo.state === 'downloading' || updateInfo.state === 'ready') && (
                       <button
                         type="button"
-                        disabled={updateInfo.state === 'downloading'}
-                        onClick={() => void handleDownloadOrInstallUpdate()}
-                        className="inline-flex h-10 items-center rounded-xl border border-[#7ee2a8]/40 bg-[#7ee2a8]/15 px-4.5 text-[14.5px] font-bold text-[#7ee2a8] light:text-[#15803d] cursor-pointer disabled:opacity-60"
+                        onClick={() => setUpdatePromptOpen(true)}
+                        className="inline-flex h-10 items-center gap-2 rounded-xl border border-fg/14 bg-fg/[0.07] px-4.5 text-[14.5px] font-semibold text-fg hover:bg-fg/15 cursor-pointer"
                       >
-                        {updateInfo.state === 'ready'
-                          ? `Instalar v${updateInfo.available || ''}`
-                          : updateInfo.state === 'downloading'
-                            ? `Descargando (${updateInfo.progress || 0}%)…`
-                            : `Actualizar a v${updateInfo.available || ''}`}
+                        <Download className="h-4 w-4" />
+                        <span>
+                          {updateInfo.state === 'ready'
+                            ? `Instalar v${updateInfo.available || ''}`
+                            : updateInfo.state === 'downloading'
+                              ? `Descargando (${updateInfo.progress || 0}%)…`
+                              : `Ver actualización v${updateInfo.available || ''}`}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -1389,6 +1393,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           )}
         </div>
+
+        {updatePromptOpen && (
+          <ForceUpdateGate
+            currentVersion={getAppVersion()}
+            status={updateInfo}
+            autoInstall={false}
+            onDismiss={() => setUpdatePromptOpen(false)}
+            onDownload={() => void handleDownloadOrInstallUpdate()}
+            onInstall={() => void handleDownloadOrInstallUpdate()}
+            onRetryCheck={() => void handleCheckUpdate()}
+            onOpenReleases={() => void handleDownloadOrInstallUpdate()}
+          />
+        )}
       </main>
 
       {clearHistoryConfirmOpen && (

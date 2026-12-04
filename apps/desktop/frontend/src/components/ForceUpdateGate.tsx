@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowRight, Download, ExternalLink, RefreshCw } from 'lucide-react';
+import { ArrowRight, Download, ExternalLink, RefreshCw, X } from 'lucide-react';
 import type { UpdateStatus } from '../types/models';
 import { formatBytes } from '../services/sourceRanker';
 import { OpenTvLogo } from './CommonComponents';
@@ -8,6 +8,10 @@ interface ForceUpdateGateProps {
   currentVersion: string;
   status: UpdateStatus;
   isFullscreen?: boolean;
+  /** Optional (non-mandatory) update: shows a close button and lets Escape dismiss it. */
+  onDismiss?: () => void;
+  /** Mandatory gate launches the installer by itself; optional updates wait for the user. */
+  autoInstall?: boolean;
   onDownload: () => void;
   onInstall: () => void;
   onRetryCheck: () => void;
@@ -22,6 +26,8 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
   currentVersion,
   status,
   isFullscreen = false,
+  onDismiss,
+  autoInstall = true,
   onDownload,
   onInstall,
   onRetryCheck,
@@ -29,8 +35,9 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
 }) => {
   const autoInstalledRef = useRef(false);
 
-  // Auto-launch the downloaded installer as soon as download finishes
+  // Auto-launch the downloaded installer as soon as download finishes (mandatory gate only).
   useEffect(() => {
+    if (!autoInstall) return;
     if (status.state === 'ready' && !autoInstalledRef.current) {
       autoInstalledRef.current = true;
       onInstall();
@@ -38,19 +45,25 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
     if (status.state !== 'ready' && status.state !== 'installing') {
       autoInstalledRef.current = false;
     }
-  }, [status.state, onInstall]);
+  }, [status.state, onInstall, autoInstall]);
 
-  // Block keyboard navigation shortcuts while the update lock is active
+  // Keep app shortcuts from firing behind the update modal; Escape closes an optional one.
   useEffect(() => {
     const trap = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && ['f', 'h', ','].includes(e.key.toLowerCase()))) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onDismiss) onDismiss();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && ['f', 'h', ','].includes(e.key.toLowerCase())) {
         e.preventDefault();
         e.stopPropagation();
       }
     };
     window.addEventListener('keydown', trap, true);
     return () => window.removeEventListener('keydown', trap, true);
-  }, []);
+  }, [onDismiss]);
 
   const targetVer = status.available || 'nueva';
   const downloading = status.state === 'downloading';
@@ -71,7 +84,17 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
       }}
       className={`fixed inset-x-0 ${isFullscreen ? 'top-0' : 'top-[36px]'} bottom-0 z-[9990] flex items-center justify-center px-6`}
     >
-      <div className="w-full max-w-[440px] rounded-[28px] border border-fg/[0.1] bg-surface/97 p-9 text-center shadow-[0_32px_90px_rgba(0,0,0,0.65)]">
+      <div className="relative w-full max-w-[440px] rounded-[28px] border border-fg/[0.1] bg-surface/97 p-9 text-center shadow-[0_32px_90px_rgba(0,0,0,0.65)]">
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Cerrar"
+            className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full text-fg/45 transition hover:bg-fg/10 hover:text-fg cursor-pointer"
+          >
+            <X className="h-4.5 w-4.5" />
+          </button>
+        )}
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] border border-fg/[0.1] bg-fg/[0.06]">
           <OpenTvLogo className="h-8 w-auto text-fg" />
         </div>
@@ -89,7 +112,9 @@ export const ForceUpdateGate: React.FC<ForceUpdateGateProps> = ({
         </div>
 
         <p className="mt-4 text-[14.5px] leading-relaxed text-fg/65">
-          Actualiza OpenTV para continuar con las últimas mejoras.
+          {onDismiss
+            ? 'Instala la nueva versión para disfrutar de las últimas mejoras.'
+            : 'Actualiza OpenTV para continuar con las últimas mejoras.'}
         </p>
 
         {(downloading || ready || installing) && (

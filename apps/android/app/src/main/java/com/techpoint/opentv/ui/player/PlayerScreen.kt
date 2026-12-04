@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +21,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -89,6 +90,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -135,6 +137,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import com.techpoint.opentv.ui.components.EpisodeThumb
 import com.techpoint.opentv.ui.components.OpenTvChip
 import com.techpoint.opentv.ui.components.OpenTvGlassButton
 import com.techpoint.opentv.ui.components.OpenTvPrimaryButton
@@ -1206,72 +1209,82 @@ fun VodPlayerScreen(
                     .background(Color(0x99000000))
                     .pointerInput(Unit) { detectTapGestures { showEpisodesSheet = false } },
             ) {
-                Surface(
-                    color = OpenTvColors.Ink900,
-                    border = BorderStroke(1.dp, OpenTvColors.GlassBorderStrong),
-                    shape = if (ui.isTv) RoundedCornerShape(20.dp) else RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                val panelShape = if (ui.isTv) {
+                    RoundedCornerShape(20.dp)
+                } else {
+                    RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                }
+                Column(
                     modifier = Modifier
-                        .padding(end = if (ui.isTv) 32.dp else 0.dp, top = if (ui.isTv) 20.dp else 0.dp, bottom = if (ui.isTv) 20.dp else 0.dp)
+                        .padding(
+                            end = if (ui.isTv) 32.dp else 0.dp,
+                            top = if (ui.isTv) 20.dp else 0.dp,
+                            bottom = if (ui.isTv) 20.dp else 0.dp,
+                        )
                         .fillMaxWidth(if (ui.isTv) 0.42f else 0.86f)
                         .fillMaxHeight()
+                        .clip(panelShape)
+                        .background(OpenTvColors.Ink900)
+                        .border(1.dp, OpenTvColors.GlassBorderStrong, panelShape)
                         .pointerInput(Unit) { detectTapGestures { } },
                 ) {
-                    Column(Modifier.fillMaxSize().padding(18.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 22.dp, end = 16.dp, top = 18.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Episodios", style = MaterialTheme.typography.titleLarge, color = OpenTvColors.Content)
+                            Text(
+                                text = buildString {
+                                    append("Temporada $epDrawerSeason")
+                                    if (seasonEps.isNotEmpty()) append(" · ${seasonEps.size} episodios")
+                                },
+                                fontSize = 12.sp,
+                                color = OpenTvColors.TextSecondary,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        OpenTvRoundIconButton(Icons.Rounded.Close, "Cerrar", { showEpisodesSheet = false }, size = 36.dp)
+                    }
+                    if (seasons.size > 1) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(start = 22.dp, end = 18.dp),
+                            modifier = Modifier.padding(top = 12.dp),
                         ) {
-                            Text("Episodios", style = MaterialTheme.typography.titleLarge)
-                            OpenTvRoundIconButton(Icons.Rounded.Close, "Cerrar", { showEpisodesSheet = false }, size = 36.dp)
-                        }
-                        if (seasons.size > 1) {
-                            Spacer(Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(seasons, key = { it }) { s ->
-                                    OpenTvChip("T$s", s == epDrawerSeason, { epDrawerSeason = s })
-                                }
+                            items(seasons, key = { it }) { s ->
+                                OpenTvChip("T$s", s == epDrawerSeason, { epDrawerSeason = s })
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        LazyColumn(state = epListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(seasonEps, key = { _, e -> e.id }) { idx, ep ->
-                                val isCur = episode?.season == ep.season && episode.number == ep.number
-                                val epInteraction = remember { MutableInteractionSource() }
-                                val epFocused by epInteraction.collectIsFocusedAsState()
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .stableFocusRequester(idx == focusIdx, episodesFocus)
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isCur) Color(0x28FFFFFF) else OpenTvColors.GlassFill)
-                                        .border(
-                                            width = if (epFocused) 2.5.dp else if (isCur) 1.5.dp else 1.dp,
-                                            color = if (epFocused || isCur) ui.accent.color else OpenTvColors.GlassBorder,
-                                            shape = RoundedCornerShape(12.dp),
-                                        )
-                                        .clickable(interactionSource = epInteraction, indication = null) {
-                                            showEpisodesSheet = false
-                                            if (!isCur) onPlayEpisode(ep)
-                                        }
-                                        .padding(12.dp),
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${ep.number}. ${ep.displayTitle}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = if (isCur) ui.accent.color else Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (isCur) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Viendo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ui.accent.color)
-                                    }
-                                }
-                            }
+                    }
+                    // Flat divider instead of a panel inside the panel.
+                    Box(
+                        Modifier
+                            .padding(top = 14.dp)
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(OpenTvColors.fg(0.08f)),
+                    )
+                    LazyColumn(
+                        state = epListState,
+                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        itemsIndexed(seasonEps, key = { _, e -> e.id }) { idx, ep ->
+                            val isCur = episode?.season == ep.season && episode.number == ep.number
+                            PlaylistEpisodeRow(
+                                episode = ep,
+                                isCurrent = isCur,
+                                fallbackThumb = currentItem.backdrop.ifBlank { currentItem.poster },
+                                onClick = {
+                                    showEpisodesSheet = false
+                                    if (!isCur) onPlayEpisode(ep)
+                                },
+                                modifier = Modifier.stableFocusRequester(idx == focusIdx, episodesFocus),
+                            )
                         }
                     }
                 }
@@ -1585,3 +1598,108 @@ private fun PlayerActionPill(
 
 /** Seek feedback bubble: direction, accumulated seconds and an id that restarts its timer. */
 private data class SeekBubble(val dir: Int, val totalSec: Int, val id: Int)
+
+/**
+ * Flat episode row for the in-player drawer: 16:9 thumb, number/title/duration and a subtle
+ * focus frame. No filled card per row, so it does not look like a card inside another card.
+ */
+@Composable
+private fun PlaylistEpisodeRow(
+    episode: Episode,
+    isCurrent: Boolean,
+    fallbackThumb: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ui = LocalOpenTvUi.current
+    val interaction = remember(episode.id) { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val sc = if (focused) 1.012f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
+            .clip(shape)
+            .background(if (focused) Color(0x1FFFFFFF) else Color.Transparent)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = shape,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(104.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(7.dp))
+                .background(OpenTvColors.Ink800),
+        ) {
+            EpisodeThumb(
+                url = episode.thumbnail,
+                fallbackUrl = fallbackThumb,
+                label = "T${episode.season} · E${episode.number}",
+                targetWidthPx = 320,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isCurrent) {
+                Box(Modifier.fillMaxSize().background(Color(0x4D000000)))
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = "T${episode.season} · E${episode.number}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp,
+                    color = if (isCurrent) ui.accent.color else OpenTvColors.TextSecondary,
+                )
+                if (episode.runtimeMin > 0) {
+                    Text("${episode.runtimeMin} min", fontSize = 10.5.sp, color = OpenTvColors.TextMuted)
+                }
+                if (isCurrent) {
+                    Box(
+                        Modifier
+                            .size(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ui.accent.color),
+                    )
+                    Text(
+                        text = "Viendo",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ui.accent.color,
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = episode.displayTitle,
+                fontSize = 13.5.sp,
+                lineHeight = 17.sp,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isCurrent) ui.accent.color else Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

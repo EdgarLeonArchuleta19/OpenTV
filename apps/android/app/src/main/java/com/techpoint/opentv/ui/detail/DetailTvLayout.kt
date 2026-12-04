@@ -30,8 +30,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
@@ -66,15 +68,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,11 +108,6 @@ private val TvPillShape = RoundedCornerShape(percent = 50)
 private val TvSeasonShape = RoundedCornerShape(9.dp)
 private val TvThumbShape = RoundedCornerShape(10.dp)
 private val TvSidePad = 60.dp
-
-// Focus targets used when the lower area swaps sections.
-private const val FOCUS_NONE = 0
-private const val FOCUS_RELATED = 1
-private const val FOCUS_EPISODES = 2
 
 /**
  * OpenTV v1 TV-mode detail ("ficha"): a static screen with the title art on the
@@ -154,8 +150,6 @@ internal fun DetailTvContent(
     val relFocus = remember { FocusRequester() }
     val seasonFocus = remember { FocusRequester() }
 
-    var showRelated by remember(item.id) { mutableStateOf(false) }
-    var pendingFocus by remember { mutableIntStateOf(FOCUS_NONE) }
     var lastEpIndex by remember(item.id) { mutableIntStateOf(0) }
     var lastRelIndex by remember(item.id) { mutableIntStateOf(0) }
     val epListState = rememberLazyListState()
@@ -175,30 +169,6 @@ internal fun DetailTvContent(
         } else 0
         lastEpIndex = idx
         runCatching { epListState.scrollToItem(idx) }
-    }
-
-    LaunchedEffect(pendingFocus, showRelated) {
-        val target = pendingFocus
-        if (target == FOCUS_NONE) return@LaunchedEffect
-        withFrameNanos { }
-        when (target) {
-            FOCUS_RELATED -> runCatching { relFocus.requestFocus() }
-            FOCUS_EPISODES -> {
-                // The remembered episode may be scrolled out; fall back to the season button.
-                if (runCatching { epFocus.requestFocus() }.isFailure) {
-                    runCatching { seasonFocus.requestFocus() }
-                }
-            }
-        }
-        pendingFocus = FOCUS_NONE
-    }
-
-    val swapToRelated: () -> Boolean = {
-        if (related.isNotEmpty()) {
-            showRelated = true
-            pendingFocus = FOCUS_RELATED
-            true
-        } else false
     }
 
     Box(
@@ -328,29 +298,26 @@ internal fun DetailTvContent(
             )
         }
 
-        // Lower area: y=295, 245 tall. One section at a time.
-        Box(
+        // Lower area: right under the action bar, taking the rest of the screen and scrolling
+        // vertically. Every episode stays fully visible even when titles wrap to two lines or
+        // the TV is short (540dp); "Quizás te guste" lives below and appears when going down.
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
-                .offset(y = 295.dp)
                 .fillMaxWidth()
-                .height(245.dp),
+                .fillMaxHeight()
+                .padding(top = 295.dp, bottom = 12.dp)
+                .verticalScroll(rememberScrollState()),
         ) {
-            val showEpisodes = isSeries && !(showRelated && related.isNotEmpty())
-            if (showEpisodes) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Header: section title + season button (or inline season choice).
+            if (isSeries) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Header: section title + season selector.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier
                             .padding(start = TvSidePad)
-                            .height(36.dp)
-                            .onPreviewKeyEvent { ev ->
-                                // With no episodes loaded, Down goes straight to Recomendaciones.
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown &&
-                                    seasonEpisodes.isEmpty()
-                                ) swapToRelated() else false
-                            },
+                            .height(34.dp),
                     ) {
                         Text(
                             text = "Episodios",
@@ -375,13 +342,7 @@ internal fun DetailTvContent(
                             state = epListState,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             contentPadding = PaddingValues(start = TvSidePad, end = TvSidePad + 48.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                        swapToRelated()
-                                    } else false
-                                },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             itemsIndexed(seasonEpisodes, key = { _, ep -> ep.id }) { index, ep ->
                                 val epProgress = watchProgress.firstOrNull {
@@ -402,17 +363,13 @@ internal fun DetailTvContent(
                         } }
                     }
                 }
-            } else if (related.isNotEmpty()) {
+            }
+
+            if (related.isNotEmpty()) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.onPreviewKeyEvent { ev ->
-                        // Series: Up from Recomendaciones brings the episodes back.
-                        if (isSeries && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
-                            showRelated = false
-                            pendingFocus = FOCUS_EPISODES
-                            true
-                        } else false
-                    },
+                    // Extra gap so the heading stays below the fold until the user scrolls down.
+                    modifier = Modifier.padding(top = 24.dp),
                 ) {
                     Text(
                         text = "Quizás te guste",
@@ -421,8 +378,7 @@ internal fun DetailTvContent(
                         color = OpenTvColors.Content,
                         modifier = Modifier
                             .padding(start = TvSidePad)
-                            .height(36.dp)
-                            .padding(top = 6.dp),
+                            .height(34.dp),
                     )
                     val focusIndex = lastRelIndex.coerceIn(0, (related.size - 1).coerceAtLeast(0))
                     TvCenteredRowScope { LazyRow(
@@ -441,8 +397,8 @@ internal fun DetailTvContent(
                         }
                     } }
                 }
-            } else if (loadingMeta) {
-                Box(Modifier.padding(top = 12.dp)) { TvLoading() }
+            } else if (loadingMeta && !isSeries) {
+                Box(Modifier.padding(top = 2.dp)) { TvLoading() }
             }
         }
     }
@@ -462,7 +418,26 @@ private fun TvLoading() {
 
 @Composable
 private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    var synopsisOpen by remember(item.id) { mutableStateOf(false) }
+    var synopsisWasOpen by remember(item.id) { mutableStateOf(false) }
+    var synopsisTruncated by remember(item.id) { mutableStateOf(false) }
+    val readMoreFocus = remember { FocusRequester() }
+
+    LaunchedEffect(synopsisOpen) {
+        if (!synopsisOpen && synopsisWasOpen) {
+            synopsisWasOpen = false
+            readMoreFocus.focusSoon()
+        }
+    }
+    if (synopsisOpen) {
+        TvSynopsisDialog(
+            title = item.title,
+            synopsis = item.synopsis,
+            onClose = { synopsisOpen = false },
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val titleSize = when {
             item.title.length > 40 -> 21.sp
             item.title.length > 22 -> 25.sp
@@ -506,11 +481,27 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
             Text(
                 text = item.synopsis,
                 fontSize = 13.sp,
-                lineHeight = 18.8.sp,
+                lineHeight = 18.5.sp,
                 color = OpenTvColors.fg(0.82f), // white @ 82%
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                // "Leer más" only when the two lines actually cut the synopsis.
+                onTextLayout = { layout ->
+                    if (synopsisTruncated != layout.hasVisualOverflow) {
+                        synopsisTruncated = layout.hasVisualOverflow
+                    }
+                },
             )
+            if (synopsisTruncated) {
+                TvReadMoreButton(
+                    text = "Leer más",
+                    modifier = Modifier.focusRequester(readMoreFocus),
+                    onClick = {
+                        synopsisWasOpen = true
+                        synopsisOpen = true
+                    },
+                )
+            }
         }
 
         val displayGenres = remember(item.genres) { item.genres.map(::genreEs).filter { it.isNotBlank() }.distinct().take(4) }
@@ -526,6 +517,97 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
                         Text(g, fontSize = 10.5.sp, color = OpenTvColors.fg(0.8f), maxLines = 1)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Small "Leer más" pill: white fill on focus, no extra card around it. */
+@Composable
+private fun TvReadMoreButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .graphicsLayer {
+                val sc = if (focused) 1.05f else 1f
+                scaleX = sc
+                scaleY = sc
+            }
+            .height(24.dp)
+            .clip(TvSeasonShape)
+            .background(if (focused) OpenTvColors.Content else OpenTvColors.fg(0.129f))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else OpenTvColors.fg(0.20f),
+                shape = TvSeasonShape,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 10.dp),
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (focused) OpenTvColors.OnContent else OpenTvColors.Content,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Full synopsis in a TV-friendly dialog (D-pad: OK on Cerrar or Back closes). */
+@Composable
+private fun TvSynopsisDialog(title: String, synopsis: String, onClose: () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
+    // A dialog window needs a few more frames than an in-screen node before it can take focus.
+    LaunchedEffect(Unit) { closeFocus.focusSoon(frames = 20) }
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().background(Color(0xB3000000)),
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .width(620.dp)
+                    .heightIn(max = 440.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(OpenTvColors.Sheet)
+                    .border(1.dp, OpenTvColors.GlassBorderStrong, RoundedCornerShape(16.dp))
+                    .padding(22.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OpenTvColors.Content,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = synopsis,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                    color = OpenTvColors.fg(0.86f),
+                    modifier = Modifier
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+                TvActionButton(
+                    onClick = onClose,
+                    label = "Cerrar",
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .focusRequester(closeFocus),
+                )
             }
         }
     }
@@ -750,10 +832,22 @@ private fun TvSeasonSelect(
     onSelect: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
     var open by remember { mutableStateOf(false) }
     // 1 = the popup just closed: give the focus back to the season button.
     var restore by remember { mutableIntStateOf(0) }
+    // Bottom of the button in window coordinates, to cap the dropdown to the screen.
+    var anchorBottomPx by remember { mutableIntStateOf(0) }
     val canOpen = seasons.size > 1
+
+    val screenHeight = configuration.screenHeightDp.dp
+    val menuMaxHeight = remember(anchorBottomPx, configuration.screenHeightDp) {
+        val anchorBottomDp = with(density) { anchorBottomPx.toDp() }
+        // Menu top = button bottom + 8dp gap; keep 16dp of breathing room at the bottom.
+        (screenHeight - anchorBottomDp - 24.dp)
+            .coerceAtMost(SeasonMenuMaxHeight)
+            .coerceAtLeast(96.dp)
+    }
 
     LaunchedEffect(open) {
         if (!open && restore == 1) {
@@ -768,7 +862,9 @@ private fun TvSeasonSelect(
             selected = false,
             showArrow = canOpen,
             onClick = { if (canOpen) open = true },
-            modifier = Modifier.focusRequester(buttonFocus),
+            modifier = Modifier
+                .focusRequester(buttonFocus)
+                .onGloballyPositioned { anchorBottomPx = it.boundsInWindow().bottom.toInt() },
         )
         if (open) {
             Popup(
@@ -783,6 +879,7 @@ private fun TvSeasonSelect(
                 TvSeasonMenu(
                     seasons = seasons,
                     selectedSeason = selectedSeason,
+                    maxHeight = menuMaxHeight,
                     onPick = { season ->
                         restore = 1
                         open = false
@@ -794,6 +891,10 @@ private fun TvSeasonSelect(
     }
 }
 
+/** Five rows at most; longer season lists scroll inside the dropdown. */
+private val SeasonMenuRowHeight = 36.dp
+private val SeasonMenuMaxHeight = SeasonMenuRowHeight * 5 + 8.dp
+
 /** Waits for the node to be attached (a few frames at most) and focuses it. */
 private suspend fun FocusRequester.focusSoon(frames: Int = 4) {
     repeat(frames) {
@@ -803,11 +904,12 @@ private suspend fun FocusRequester.focusSoon(frames: Int = 4) {
     }
 }
 
-/** Dropdown list of seasons: white focused row, check on the current one. */
+/** Dropdown list of seasons: white focused row, accent bar on the current one, internal scrollbar. */
 @Composable
 private fun TvSeasonMenu(
     seasons: List<Int>,
     selectedSeason: Int,
+    maxHeight: Dp,
     onPick: (Int) -> Unit,
 ) {
     val selectedIdx = remember(seasons, selectedSeason) {
@@ -816,62 +918,104 @@ private fun TvSeasonMenu(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selectedIdx - 2).coerceAtLeast(0))
     val selectedFocus = remember { FocusRequester() }
     val shape = RoundedCornerShape(12.dp)
+    val accent = LocalOpenTvUi.current.accent.color
+    val desiredHeight = SeasonMenuRowHeight * seasons.size + 8.dp
+    val menuHeight = desiredHeight.coerceAtMost(maxHeight)
+    val showScrollbar = desiredHeight > menuHeight
     LaunchedEffect(Unit) { selectedFocus.focusSoon() }
-    LazyColumn(
-        state = listState,
+
+    Box(
         modifier = Modifier
             .width(200.dp)
-            .heightIn(max = 280.dp)
+            .height(menuHeight)
             .clip(shape)
             .background(if (OpenTvColors.isLight) OpenTvColors.Sheet else Color(0xFF1B1B20))
-            .border(1.dp, OpenTvColors.GlassBorderStrong, shape)
-            .padding(4.dp),
+            .border(1.dp, OpenTvColors.GlassBorderStrong, shape),
     ) {
-        itemsIndexed(seasons, key = { _, season -> season }) { idx, season ->
-            val selected = idx == selectedIdx
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .graphicsLayer {
-                        val sc = if (focused) 1.03f else 1f
-                        scaleX = sc
-                        scaleY = sc
-                    }
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (focused) OpenTvColors.Content else Color.Transparent)
-                    .stableFocusRequester(selected, selectedFocus)
-                    .clickable(interactionSource = interaction, indication = null) { onPick(season) }
-                    .padding(horizontal = 10.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = when {
-                        focused -> OpenTvColors.OnContent
-                        selected -> LocalOpenTvUi.current.accent.color
-                        else -> Color.Transparent
-                    },
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = "Temporada $season",
-                    color = when {
-                        focused -> OpenTvColors.OnContent
-                        selected -> OpenTvColors.Content
-                        else -> OpenTvColors.TextSecondary
-                    },
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 13.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(start = 4.dp, top = 4.dp, end = 9.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            itemsIndexed(seasons, key = { _, season -> season }) { idx, season ->
+                val selected = idx == selectedIdx
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(SeasonMenuRowHeight)
+                        .graphicsLayer {
+                            val sc = if (focused) 1.03f else 1f
+                            scaleX = sc
+                            scaleY = sc
+                        }
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (focused) OpenTvColors.Content else Color.Transparent)
+                        .stableFocusRequester(selected, selectedFocus)
+                        .clickable(interactionSource = interaction, indication = null) { onPick(season) }
+                        .padding(horizontal = 10.dp),
+                ) {
+                    // Current season: slim accent bar (no check mark).
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                when {
+                                    focused -> OpenTvColors.OnContent
+                                    selected -> accent
+                                    else -> Color.Transparent
+                                },
+                            ),
+                    )
+                    Text(
+                        text = "Temporada $season",
+                        color = when {
+                            focused -> OpenTvColors.OnContent
+                            selected -> OpenTvColors.Content
+                            else -> OpenTvColors.TextSecondary
+                        },
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
+        }
+
+        if (showScrollbar) {
+            val trackHeight = menuHeight - 12.dp
+            val visibleCount = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+            val totalCount = seasons.size.coerceAtLeast(1)
+            val thumbHeight = (trackHeight * visibleCount / totalCount).coerceAtLeast(26.dp)
+            val maxTravel = (trackHeight - thumbHeight).coerceAtLeast(0.dp)
+            val denominator = (totalCount - visibleCount).coerceAtLeast(1)
+            val progress = (listState.firstVisibleItemIndex.toFloat() / denominator).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 3.dp, top = 6.dp, bottom = 6.dp)
+                    .width(3.dp)
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(OpenTvColors.fg(0.14f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 3.dp, top = 6.dp)
+                    .offset(y = maxTravel * progress)
+                    .width(3.dp)
+                    .height(thumbHeight)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(OpenTvColors.fg(0.65f)),
+            )
         }
     }
 }

@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.withFrameNanos
 import com.techpoint.opentv.ui.components.stableFocusRequester
 import com.techpoint.opentv.core.model.WatchProgress
@@ -115,6 +114,7 @@ import com.techpoint.opentv.ui.components.OpenTvPrimaryButton
 import com.techpoint.opentv.ui.components.OpenTvRoundIconButton
 import com.techpoint.opentv.ui.components.PosterCard
 import com.techpoint.opentv.ui.components.FocusMemory
+import com.techpoint.opentv.ui.components.ForceUpdateOverlay
 import com.techpoint.opentv.ui.components.LocalFocusMemory
 import com.techpoint.opentv.ui.components.LocalLeftExit
 import com.techpoint.opentv.ui.components.TvPinDialog
@@ -225,7 +225,7 @@ fun SettingsScreen(
     var updateVersion by remember { mutableStateOf("") }
     var updateAvailable by remember { mutableStateOf(false) }
     var updateReady by remember { mutableStateOf(false) }
-    var updateProgress by remember { mutableIntStateOf(-1) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
     // A plugin link opened from outside lands on the Plugins panel.
     LaunchedEffect(pendingInstallUrl, pluginsInline) {
@@ -287,36 +287,6 @@ fun SettingsScreen(
                 }
             } finally {
                 updateChecking = false
-            }
-        }
-    }
-
-    fun downloadAndInstallUpdate() {
-        scope.launch {
-            if (updateReady) {
-                RustServiceBridge.callRpc("appUpdate", buildJsonObject { put("action", "install") })
-                return@launch
-            }
-            updateProgress = 0
-            RustServiceBridge.callRpc("appUpdate", buildJsonObject { put("action", "download") })
-            while (true) {
-                delay(800L)
-                val st = RustServiceBridge.callRpc("appUpdate", buildJsonObject { put("action", "status") })
-                val s = (st["state"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                val pct = (st["progress"] as? JsonPrimitive)?.intOrNull ?: -1
-                if (pct >= 0) updateProgress = pct
-                if (s == "ready") {
-                    updateProgress = -1
-                    updateReady = true
-                    updateAvailable = false
-                    updateInfo = "Descarga completa. Abriendo el instalador…"
-                    RustServiceBridge.callRpc("appUpdate", buildJsonObject { put("action", "install") })
-                    break
-                } else if (s == "error" || s == "idle") {
-                    updateProgress = -1
-                    updateInfo = (st["errorText"] as? JsonPrimitive)?.contentOrNull ?: "No se pudo descargar la actualización"
-                    break
-                }
             }
         }
     }
@@ -384,7 +354,6 @@ fun SettingsScreen(
                 onRemoveFavorite = onRemoveFavorite,
                 updateAvailable = updateAvailable,
                 updateReady = updateReady,
-                updateProgress = updateProgress,
                 onSelectProfile = onSelectProfile,
                 onOpenProfilePicker = onOpenProfilePicker,
                 onOpenPlugins = onOpenPlugins,
@@ -397,7 +366,7 @@ fun SettingsScreen(
                 onUpdatePlayback = onUpdatePlayback,
                 onSaveParental = onSaveParental,
                 onCheckUpdate = ::checkAppUpdate,
-                onInstallUpdate = ::downloadAndInstallUpdate,
+                onOpenUpdate = { showUpdateDialog = true },
                 onDownloadAction = { id, act ->
                     scope.launch {
                         RustServiceBridge.callRpc("downloadAction", buildJsonObject { put("id", id); put("action", act) })
@@ -524,6 +493,21 @@ fun SettingsScreen(
             }
         }
     }
+
+    // Optional update (from Ajustes): the same full-screen update modal, dismissible when idle.
+    if (showUpdateDialog) {
+        ForceUpdateOverlay(
+            latestVersion = updateVersion.ifBlank { "nueva" },
+            releaseNotes = "",
+            onRecheck = {
+                RustServiceBridge.callRpc("appUpdate", buildJsonObject {
+                    put("action", "check")
+                    put("force", true)
+                })
+            },
+            onDismiss = { showUpdateDialog = false },
+        )
+    }
 }
 
 @Composable
@@ -543,7 +527,6 @@ private fun SettingsDetailPanel(
     onRemoveFavorite: (MediaItem) -> Unit,
     updateAvailable: Boolean,
     updateReady: Boolean,
-    updateProgress: Int,
     onSelectProfile: (String) -> Unit,
     onOpenProfilePicker: (() -> Unit)?,
     onOpenPlugins: () -> Unit,
@@ -556,7 +539,7 @@ private fun SettingsDetailPanel(
     onUpdatePlayback: ((PlaybackPrefs) -> PlaybackPrefs) -> Unit,
     onSaveParental: (String, Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
+    onOpenUpdate: () -> Unit,
     onDownloadAction: (String, String) -> Unit,
     onShowToast: (String) -> Unit,
     onPlayLocalVideo: (String, String) -> Unit = { _, _ -> },
@@ -1171,30 +1154,15 @@ private fun SettingsDetailPanel(
                             height = 36.dp,
                             fontSize = 12.5f,
                         )
-                        if (updateAvailable || updateReady || updateProgress >= 0) {
-                            UpdateGreenButton(
-                                text = when {
-                                    updateReady -> "Instalar v$updateVersion"
-                                    updateProgress >= 0 -> "Descargando ($updateProgress %)…"
-                                    else -> "Actualizar a v$updateVersion"
-                                },
-                                enabled = updateProgress < 0,
-                                onClick = onInstallUpdate,
+                        if (updateAvailable || updateReady) {
+                            SetButton(
+                                text = if (updateReady) "Instalar actualización" else "Ver actualización",
+                                onClick = onOpenUpdate,
+                                primary = false,
+                                height = 36.dp,
+                                fontSize = 12.5f,
                             )
                         }
-                    }
-                    if (updateProgress >= 0) {
-                        LinearProgressIndicator(
-                            progress = { (updateProgress / 100f).coerceIn(0.04f, 1f) },
-                            color = ui.accent.color,
-                            trackColor = OpenTvColors.fg(0.102f),
-                            modifier = Modifier
-                                .padding(top = 10.dp)
-                                .widthIn(max = 360.dp)
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                        )
                     }
                 }
             }
@@ -1554,30 +1522,5 @@ private fun ListEmptyState(text: String) {
             modifier = Modifier.size(30.dp).alpha(0.25f),
         )
         Text(text, color = SetColors.Text55, fontSize = tsp(11.5f))
-    }
-}
-
-/** PC mint "Actualizar a vX" button (`#7ee2a8` on 15 %). */
-@Composable
-private fun UpdateGreenButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val mint = SetColors.Ok
-    val shape = RoundedCornerShape(7.dp)
-    Box(Modifier.outerRing(focused, RoundedCornerShape(9.5.dp))) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .height(31.dp * setBoost())
-                .clip(shape)
-                .background(mint.copy(alpha = if (focused) 0.28f else 0.15f))
-                .border(1.dp, mint.copy(alpha = 0.4f), shape)
-                .rememberFocus()
-                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 12.dp)
-                .alpha(if (enabled) 1f else 0.6f),
-        ) {
-            Text(text, color = mint, fontSize = tsp(10.5f), fontWeight = FontWeight.Bold, maxLines = 1)
-        }
     }
 }
