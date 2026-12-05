@@ -23,6 +23,7 @@ import {
   VolumeX,
   ChevronsLeft,
   ChevronsRight,
+  ChevronDown,
   X,
 } from 'lucide-react';
 import type {
@@ -87,7 +88,7 @@ import {
   skipPromptAt,
 } from '../services/episodeFlow';
 import { EpisodeThumb } from '../components/EpisodeThumb';
-import { episodeOverview, episodeTitle } from '../services/episodeDisplay';
+import { episodeTitle } from '../services/episodeDisplay';
 import { SUBTITLE_PRESETS, SUBTITLE_SIZES, subtitlePresetOf, subtitleSizeIndex, subtitleTextStyle } from '../services/subtitleStyle';
 
 export interface PlayerSession {
@@ -369,6 +370,7 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
   const [subsOpen, setSubsOpen] = useState<boolean>(false);
   const [episodesOpen, setEpisodesOpen] = useState<boolean>(false);
   const [epSeasonFilter, setEpSeasonFilter] = useState<number>(session.episode?.season || 1);
+  const [seasonMenuOpen, setSeasonMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
 
   const [extSubs, setExtSubs] = useState<ExternalSubtitle[]>([]);
@@ -2794,17 +2796,22 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
         </div>
       )}
 
-      {/* Exact Right Slide-In Episodes Panel (`06-ventana-arranque.css:151-219`) */}
+      {/* Right side-menu episodes panel (same layout as Android TV): season select + episode rows with real thumbs. */}
       {episodesOpen && allEpisodes.length > 0 && (
-        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[430px] flex-col border-l border-white/10 bg-[#101014]/[0.97] px-6 pt-7 pb-5 shadow-[-30px_0_80px_rgba(0,0,0,0.55)]">
-          <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="ot-fade-up absolute top-0 right-0 bottom-0 z-40 flex w-[430px] flex-col border-l border-white/10 bg-[#101014]/[0.97] shadow-[-30px_0_80px_rgba(0,0,0,0.55)]">
+          <div className="flex items-start justify-between gap-3 px-6 pt-7 pb-3">
             <div className="min-w-0">
               <h3 className="line-clamp-2 font-display text-[22px] leading-tight font-bold text-white">{item.title}</h3>
-              <p className="mt-1 text-[13.5px] text-white/55">Temporada {epSeasonFilter}</p>
+              <p className="mt-1 text-[13px] text-white/55">
+                Temporada {epSeasonFilter}
+                {allEpisodes.filter((e) => e.season === epSeasonFilter).length > 0
+                  ? ` · ${allEpisodes.filter((e) => e.season === epSeasonFilter).length} episodios`
+                  : ''}
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => setEpisodesOpen(false)}
+              onClick={() => { setEpisodesOpen(false); setSeasonMenuOpen(false); }}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.08] text-white hover:bg-white/18 cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -2812,66 +2819,98 @@ export const PlayerScreen: React.FC<PlayerScreenProps> = ({
           </div>
 
           {seasons.length > 1 && (
-            <div className="ot-no-scrollbar mb-4 flex gap-2 overflow-x-auto pb-1">
-              {seasons.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setEpSeasonFilter(s)}
-                  style={
-                    s === epSeasonFilter ? { backgroundColor: 'var(--ot-accent)', color: 'var(--ot-accent-ink)' } : undefined
-                  }
-                  className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold transition cursor-pointer ${
-                    s === epSeasonFilter ? '' : 'border border-white/10 bg-white/[0.06] text-white/80 hover:bg-white/12'
-                  }`}
-                >
-                  Temporada {s}
-                </button>
-              ))}
+            <div className="relative px-6 pb-3">
+              <button
+                type="button"
+                onClick={() => setSeasonMenuOpen((v) => !v)}
+                className="flex h-10 w-full items-center justify-between rounded-xl border border-white/14 bg-white/[0.06] px-4 text-[14px] font-semibold text-white hover:bg-white/[0.1] cursor-pointer"
+              >
+                <span>Temporada {epSeasonFilter}</span>
+                <ChevronDown className={`h-4 w-4 text-white/70 transition ${seasonMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {seasonMenuOpen && (
+                <div className="absolute left-6 right-6 top-[calc(100%-4px)] z-20 overflow-hidden rounded-xl border border-white/12 bg-[#1b1b20] shadow-[0_18px_50px_rgba(0,0,0,0.55)]">
+                  <div className="max-h-[200px] overflow-y-auto py-1">
+                    {seasons.map((s) => {
+                      const selected = s === epSeasonFilter;
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => { setEpSeasonFilter(s); setSeasonMenuOpen(false); }}
+                          className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-[14px] transition cursor-pointer ${
+                            selected ? 'bg-white/[0.1] text-white font-semibold' : 'text-white/75 hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          <span
+                            className="h-4 w-[3px] shrink-0 rounded-full"
+                            style={{ backgroundColor: selected ? 'var(--ot-accent)' : 'transparent' }}
+                          />
+                          <span className="min-w-0 flex-1 truncate">Temporada {s}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="ot-scroll flex-1 space-y-2 overflow-y-auto pr-1">
+          <div className="mx-6 h-px bg-white/10" />
+
+          <div className="ot-scroll flex-1 space-y-1 overflow-y-auto px-3 py-3">
             {allEpisodes
               .filter((e) => e.season === epSeasonFilter)
               .map((ep) => {
                 const current = Boolean(episode && ep.season === episode.season && ep.number === episode.number);
+                const thumb = resizedImageUrl(ep.thumbnail, 320);
+                const fallbackThumb = resizedImageUrl(item.backdrop || item.poster, 320);
                 return (
                   <button
                     key={ep.id}
                     type="button"
                     onClick={() => {
                       setEpisodesOpen(false);
+                      setSeasonMenuOpen(false);
                       if (current) return;
                       onSwitchSession({ item, episode: ep, allEpisodes, chosen: null, ranked: [] });
                     }}
-                    className={`flex w-full items-center gap-3.5 rounded-[14px] border px-3.5 py-3 text-left transition cursor-pointer ${
+                    className={`group flex w-full items-center gap-3 rounded-[10px] border px-2 py-2 text-left transition cursor-pointer ${
                       current
-                        ? 'border-white/28 bg-white/[0.13]'
-                        : 'border-transparent bg-white/[0.04] hover:bg-white/[0.09]'
+                        ? 'border-white/10 bg-white/[0.06]'
+                        : 'border-transparent hover:bg-white/[0.07]'
                     }`}
                   >
-                    <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] text-[17px] font-bold ${
-                        current ? 'bg-white text-[#0e0e11]' : 'bg-white/[0.08] text-white'
-                      }`}
-                    >
-                      {ep.number}
+                    <div className="relative aspect-video w-[112px] shrink-0 overflow-hidden rounded-[7px] bg-[#161618]">
+                      <EpisodeThumb
+                        src={thumb}
+                        fallbackSrc={fallbackThumb}
+                        label={`T${ep.season} · E${ep.number}`}
+                        imgClassName="transition duration-300 group-hover:scale-[1.03]"
+                      />
+                      {current && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                          <Play className="h-5 w-5 fill-current text-white" />
+                        </div>
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[14.5px] font-semibold text-white">{episodeTitle(ep)}</div>
-                      <div
-                        className={`mt-0.5 line-clamp-2 text-[12px] leading-snug text-white/55 ${ep.overview?.trim() ? '' : 'italic'}`}
-                      >
-                        {episodeOverview(ep)}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className={`text-[11px] font-bold tracking-[0.02em] ${current ? 'text-[var(--ot-accent)]' : 'text-white/55'}`}>
+                          T{ep.season} · E{ep.number}
+                        </span>
+                        {ep.runtimeMin ? <span className="text-[11px] text-white/40">{ep.runtimeMin} min</span> : null}
+                        {current && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: 'var(--ot-accent)' }}>
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ot-accent)' }} />
+                            Viendo
+                          </span>
+                        )}
+                      </div>
+                      <div className={`mt-1 line-clamp-2 text-[14px] leading-[1.25] ${current ? 'font-semibold text-[var(--ot-accent)]' : 'font-medium text-white'}`}>
+                        {episodeTitle(ep)}
                       </div>
                     </div>
-                    {current && (
-                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#0e0e11]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#e50914]" />
-                        Viendo
-                      </span>
-                    )}
                   </button>
                 );
               })}

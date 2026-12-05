@@ -256,13 +256,16 @@ fun TvHomeCatalog(
         // Target row top = (540 - (header + poster)) / 2 = 162dp from the screen top.
         -((162.dp - listTopPad).roundToPx())
     }
-    // Moving quickly between rows must not stack scroll animations: cancel the previous one.
+    // Simple scroll: cancel the previous animation and scroll the focused row into place.
     var rowScrollJob by remember { mutableStateOf<Job?>(null) }
     fun focusRowAt(index: Int) {
         rowScrollJob?.cancel()
         rowScrollJob = scope.launch {
-            if (index == 0) listState.animateScrollToItem(0)
-            else listState.animateScrollToItem(index, rowCenterOffsetPx)
+            if (index == 0) {
+                listState.animateScrollToItem(0)
+            } else {
+                listState.animateScrollToItem(index, rowCenterOffsetPx)
+            }
         }
     }
 

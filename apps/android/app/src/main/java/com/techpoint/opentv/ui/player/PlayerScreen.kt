@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -99,6 +101,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -251,6 +254,7 @@ fun VodPlayerScreen(
     var showSourcesSheet by remember { mutableStateOf(false) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var epDrawerSeason by remember(episode?.season) { mutableIntStateOf(episode?.season ?: 1) }
+    var seasonMenuOpen by remember { mutableStateOf(false) }
     var externalSubs by remember { mutableStateOf<List<ExternalSubtitle>>(emptyList()) }
     var searchingMoreSubs by remember { mutableStateOf(false) }
     var translatingSub by remember { mutableStateOf(false) }
@@ -661,7 +665,8 @@ fun VodPlayerScreen(
             controlsLocked -> controlsLocked = false
             showTracksSheet -> showTracksSheet = false
             showSourcesSheet -> showSourcesSheet = false
-            showEpisodesSheet -> showEpisodesSheet = false
+            seasonMenuOpen -> seasonMenuOpen = false
+            showEpisodesSheet -> { seasonMenuOpen = false; showEpisodesSheet = false }
             loadingScreen -> onBack()
             // End screen: Back = Salir. Credits card: Back hides it and keeps watching.
             showEndScreen -> onBack()
@@ -1048,7 +1053,7 @@ fun VodPlayerScreen(
                         Text(
                             text = titleHeader,
                             style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -1207,21 +1212,13 @@ fun VodPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0x99000000))
-                    .pointerInput(Unit) { detectTapGestures { showEpisodesSheet = false } },
+                    .pointerInput(Unit) { detectTapGestures { seasonMenuOpen = false; showEpisodesSheet = false } },
             ) {
-                val panelShape = if (ui.isTv) {
-                    RoundedCornerShape(20.dp)
-                } else {
-                    RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
-                }
+                // Side menu anchored to the right edge (like PC), full height.
+                val panelShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
                 Column(
                     modifier = Modifier
-                        .padding(
-                            end = if (ui.isTv) 32.dp else 0.dp,
-                            top = if (ui.isTv) 20.dp else 0.dp,
-                            bottom = if (ui.isTv) 20.dp else 0.dp,
-                        )
-                        .fillMaxWidth(if (ui.isTv) 0.42f else 0.86f)
+                        .fillMaxWidth(if (ui.isTv) 0.38f else 0.86f)
                         .fillMaxHeight()
                         .clip(panelShape)
                         .background(OpenTvColors.Ink900)
@@ -1246,16 +1243,106 @@ fun VodPlayerScreen(
                                 modifier = Modifier.padding(top = 2.dp),
                             )
                         }
-                        OpenTvRoundIconButton(Icons.Rounded.Close, "Cerrar", { showEpisodesSheet = false }, size = 36.dp)
+                        OpenTvRoundIconButton(Icons.Rounded.Close, "Cerrar", { seasonMenuOpen = false; showEpisodesSheet = false }, size = 36.dp)
                     }
                     if (seasons.size > 1) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(start = 22.dp, end = 18.dp),
-                            modifier = Modifier.padding(top = 12.dp),
-                        ) {
-                            items(seasons, key = { it }) { s ->
-                                OpenTvChip("T$s", s == epDrawerSeason, { epDrawerSeason = s })
+                        Box(modifier = Modifier.padding(start = 22.dp, end = 18.dp, top = 12.dp).zIndex(5f)) {
+                            val seasonInteraction = remember { MutableInteractionSource() }
+                            val seasonFocused by seasonInteraction.collectIsFocusedAsState()
+                            val seasonShape = RoundedCornerShape(10.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(seasonShape)
+                                    .background(if (seasonFocused) OpenTvColors.fg(0.14f) else OpenTvColors.fg(0.07f))
+                                    .border(
+                                        width = if (seasonFocused) 2.dp else 1.dp,
+                                        color = if (seasonFocused) Color.White else OpenTvColors.fg(0.16f),
+                                        shape = seasonShape,
+                                    )
+                                    .clickable(interactionSource = seasonInteraction, indication = null) {
+                                        seasonMenuOpen = !seasonMenuOpen
+                                    }
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                Text(
+                                    text = "Temporada $epDrawerSeason",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OpenTvColors.Content,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = OpenTvColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            if (seasonMenuOpen) {
+                                val menuShape = RoundedCornerShape(10.dp)
+                                LazyColumn(
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier
+                                        .padding(top = 44.dp)
+                                        .fillMaxWidth()
+                                        .heightIn(max = 40.dp * 5 + 8.dp)
+                                        .clip(menuShape)
+                                        .background(if (OpenTvColors.isLight) OpenTvColors.Sheet else Color(0xFF1B1B20))
+                                        .border(1.dp, OpenTvColors.GlassBorderStrong, menuShape),
+                                ) {
+                                    items(seasons, key = { it }) { s ->
+                                        val selected = s == epDrawerSeason
+                                        val optInteraction = remember(s) { MutableInteractionSource() }
+                                        val optFocused by optInteraction.collectIsFocusedAsState()
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(40.dp)
+                                                .background(
+                                                    when {
+                                                        optFocused -> OpenTvColors.Content
+                                                        selected -> OpenTvColors.fg(0.06f)
+                                                        else -> Color.Transparent
+                                                    },
+                                                )
+                                                .clickable(interactionSource = optInteraction, indication = null) {
+                                                    epDrawerSeason = s
+                                                    seasonMenuOpen = false
+                                                }
+                                                .padding(horizontal = 12.dp),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .width(3.dp)
+                                                    .height(16.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(
+                                                        when {
+                                                            optFocused -> OpenTvColors.OnContent
+                                                            selected -> ui.accent.color
+                                                            else -> Color.Transparent
+                                                        },
+                                                    ),
+                                            )
+                                            Text(
+                                                text = "Temporada $s",
+                                                fontSize = 14.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = when {
+                                                    optFocused -> OpenTvColors.OnContent
+                                                    selected -> OpenTvColors.Content
+                                                    else -> OpenTvColors.TextSecondary
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -466,15 +466,33 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
             }
             if (seasonsCount > 0) add("$seasonsCount ${if (seasonsCount == 1) "temporada" else "temporadas"}")
         }
-        if (meta.isNotEmpty()) {
-            Text(
-                text = meta.joinToString(" · "),
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = OpenTvColors.fg(0.702f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        val displayGenres = remember(item.genres) { item.genres.map(::genreEs).filter { it.isNotBlank() }.distinct().take(4) }
+        // Meta + categorías debajo del título (misma disposición que en PC).
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta.joinToString(" · "),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = OpenTvColors.fg(0.702f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (displayGenres.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    displayGenres.forEach { g ->
+                        Box(
+                            modifier = Modifier
+                                .clip(TvPillShape)
+                                .background(OpenTvColors.fg(0.102f))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(g, fontSize = 10.5.sp, color = OpenTvColors.fg(0.8f), maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
 
         if (item.synopsis.isNotBlank()) {
@@ -501,22 +519,6 @@ private fun TvInfoBlock(item: MediaItem, seasonsCount: Int) {
                         synopsisOpen = true
                     },
                 )
-            }
-        }
-
-        val displayGenres = remember(item.genres) { item.genres.map(::genreEs).filter { it.isNotBlank() }.distinct().take(4) }
-        if (displayGenres.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                displayGenres.forEach { g ->
-                    Box(
-                        modifier = Modifier
-                            .clip(TvPillShape)
-                            .background(OpenTvColors.fg(0.102f))
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    ) {
-                        Text(g, fontSize = 10.5.sp, color = OpenTvColors.fg(0.8f), maxLines = 1)
-                    }
-                }
             }
         }
     }
